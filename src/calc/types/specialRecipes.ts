@@ -1,0 +1,252 @@
+// @ts-nocheck
+// Copied from the Industrialist Calculator (MIT) by tools/import-engine.mjs. Do not edit here.
+import type { ProductType, Recipe } from './data';
+import type { GameVersion } from '../data/gameVersions';
+import type { GlobalSettings } from './globalSettings';
+import type { ResearchInfrastructureStats } from '../utils/researchInfrastructure';
+
+export type SettingType = 'number' | 'select' | 'product';
+
+export interface BaseSettingDefinition {
+  type: SettingType;
+  label: string;
+  visibleWhen?: (settings: Record<string, unknown>) => boolean;
+  dynamicLabel?: (
+    settings: Record<string, unknown>,
+    globalSettings?: GlobalSettings,
+    context?: {
+      researchInfrastructure: ResearchInfrastructureStats;
+      temperatures: Record<number, number>;
+      helpers: RecipeComputeHelpers;
+    },
+  ) => string;
+}
+
+export interface NumberSettingDefinition extends BaseSettingDefinition {
+  type: 'number';
+  default: number;
+  min?: number;
+  max?: number;
+  getMax?: (
+    settings: Record<string, unknown>,
+    globalSettings?: GlobalSettings,
+    context?: { temperatures: Record<number, number>; helpers: RecipeComputeHelpers },
+  ) => number;
+  step?: number;
+}
+
+export interface SelectSettingDefinition extends BaseSettingDefinition {
+  type: 'select';
+  default: unknown;
+  options: { label: string; value: unknown }[];
+  getOptions?: (
+    settings: Record<string, unknown>,
+    globalSettings?: GlobalSettings,
+  ) => { label: string; value: unknown }[];
+}
+
+export interface ProductSettingDefinition extends BaseSettingDefinition {
+  type: 'product';
+  default: string;
+  productType?: ProductType;
+}
+
+export type SettingDefinition =
+  | NumberSettingDefinition
+  | SelectSettingDefinition
+  | ProductSettingDefinition;
+
+export interface SpecialRecipeAutocompleteContext {
+  globalSettings?: GlobalSettings;
+  temperatures: Record<number, number>;
+  helpers: RecipeComputeHelpers;
+}
+
+export interface SpecialRecipeAutocompleteSizingContext {
+  globalSettings?: GlobalSettings;
+  temperatures: Record<number, number>;
+  helpers: RecipeComputeHelpers;
+  requiredOutputRates: number[];
+  machineCount: number;
+}
+
+export interface SpecialRecipeAutocompleteSizingResult {
+  settings: Record<string, unknown>;
+  machineCount: number;
+}
+
+export interface RecipeSelectorConfiguration {
+  settings: Record<string, unknown>;
+  machineCount: number;
+}
+
+export interface LinkedFlowStreamDefinition {
+  id: string;
+  inputIndex: number;
+  outputIndex: number;
+  getMaximumFlowPerMachine: (productId: string) => number;
+}
+
+/** Recipes and flows for a gas that can circulate in a refrigeration loop. */
+export interface RefrigerantDefinition {
+  productId: string;
+  pressurizedProductId: string;
+  compressorRecipeId: string;
+  expanderRecipeId: string;
+}
+
+/** Declares that a coolant stream of a recipe can be supplied by a closed refrigeration loop. */
+export interface RefrigerationLoopDefinition {
+  coolantInputIndex: number;
+  coolantOutputIndex: number;
+  /** Settings that make the recipe use a connected coolant. */
+  coolantSettings: Record<string, unknown>;
+  coolantProductSetting: string;
+  feedFlowSetting: string;
+  feedInputIndex: number;
+  targetTemperatureSetting: string;
+  /** Largest coolant flow that one machine accepts, in L/s. */
+  maximumCoolantFlow: number;
+  heatExchangerRecipeId: string;
+  radiatorRecipeId: string;
+  heatTransferProductId: string;
+  /** Gas used to pre-cool the other gases before they expand. */
+  preCoolant: RefrigerantDefinition;
+  refrigerants: RefrigerantDefinition[];
+}
+
+export interface RecipeComputeHelpers {
+  globalSettings?: GlobalSettings;
+  resolveProduct: (side: 'input' | 'output', index: number) => string;
+  hasConnection: (side: 'input' | 'output', index: number) => boolean;
+  getFlowRate?: (side: 'input' | 'output', index: number) => number;
+  getConnectedRate?: (side: 'input' | 'output', index: number) => number;
+  getConnectionOrder?: (side: 'input' | 'output', index: number) => number | undefined;
+  flowRatesResolved?: boolean;
+  machineCount?: number;
+}
+
+export interface AutocompleteTemperatureRange {
+  min?: number;
+  max?: number;
+}
+
+export interface SpecialRecipeComputeContext {
+  settings: Record<string, unknown>;
+  temperatures: Record<number, number>;
+  helpers: RecipeComputeHelpers;
+}
+
+export interface SpecialRecipeThermalRequirementContext extends SpecialRecipeComputeContext {
+  inputIndex: number;
+  productId: string;
+}
+
+export type SpecialRecipeThermalBound =
+  | number
+  | ((context: SpecialRecipeThermalRequirementContext) => number | undefined);
+
+export interface SpecialRecipeThermal {
+  inlets: Record<number, string>;
+  requirements?: Record<
+    number,
+    { min?: SpecialRecipeThermalBound; max?: SpecialRecipeThermalBound }
+  >;
+}
+
+export type SpecialRecipeBase = Omit<
+  Recipe,
+  'version' | 'potential_inputs' | 'potential_outputs' | 'isSellTrash'
+>;
+
+export type SpecialRecipeOverrides = Partial<Omit<SpecialRecipeBase, 'id' | 'machine_id'>>;
+
+export interface SpecialRecipe {
+  base: SpecialRecipeBase;
+  version?: GameVersion;
+  compatibilityAliases?: {
+    id: string;
+    name: string;
+    defaultSettings: Record<string, unknown>;
+  }[];
+  isSellTrash?: boolean;
+  autocompleteDisposalPriority?: 'primary' | 'secondary' | 'last-resort';
+  description?: string;
+  settings: Record<string, SettingDefinition>;
+  thermal?: SpecialRecipeThermal;
+  potentialInputs?: string[];
+  potentialOutputs?: string[];
+  potentialInputProductTypes?: ProductType[];
+  potentialOutputProductTypes?: ProductType[];
+  excludeFromAutocomplete?: boolean;
+  autocompleteOnlyForTemperatureRequirements?: boolean;
+  flowDependentInputs?: boolean;
+  linkedFlowStreams?: LinkedFlowStreamDefinition[];
+  refrigerationLoop?: RefrigerationLoopDefinition;
+  pollutionIndependentOfMachineCount?: boolean;
+  getAutocompleteSettings?: (
+    defaults: Record<string, unknown>,
+    context: SpecialRecipeAutocompleteContext,
+  ) => Record<string, unknown>[];
+  resolveAutocompleteSettings?: (
+    settings: Record<string, unknown>,
+    context: SpecialRecipeAutocompleteContext,
+  ) => Record<string, unknown>;
+  sizeAutocompleteSettings?: (
+    settings: Record<string, unknown>,
+    context: SpecialRecipeAutocompleteSizingContext,
+  ) => Record<string, unknown> | SpecialRecipeAutocompleteSizingResult;
+  autocompleteOutputTemperatureDependsOnInputs?: boolean;
+  getAutocompleteInputTemperatureRange?: (
+    settings: Record<string, unknown>,
+    inputIndex: number,
+    productId: string,
+    context: SpecialRecipeAutocompleteContext,
+  ) => AutocompleteTemperatureRange | null;
+  getAutocompleteLinkedInputProducts?: (
+    settings: Record<string, unknown>,
+    inputIndex: number,
+    context: SpecialRecipeAutocompleteContext,
+  ) => string[] | null;
+  allowAutocompleteLinkedOutputRecirculation?: boolean;
+  preventAutocompleteRecipeChaining?: boolean;
+  resolveSettings?: (productId: string) => Record<string, unknown> | null;
+  configureRecipeSelector?: (
+    productId: string | null,
+    requestedRate: number | null,
+  ) => RecipeSelectorConfiguration;
+  compute?: (
+    context: SpecialRecipeComputeContext,
+    base: Readonly<SpecialRecipeBase>,
+  ) => SpecialRecipeOverrides;
+  computeMachineCost?: (
+    settings: Record<string, unknown>,
+    globalSettings?: GlobalSettings,
+    nodeId?: string,
+  ) => number;
+  computeMachineCostIndependentOfMachineCount?: (
+    settings: Record<string, unknown>,
+    globalSettings?: GlobalSettings,
+    nodeId?: string,
+  ) => number;
+  computeModelCount?: (
+    settings: Record<string, unknown>,
+    globalSettings?: GlobalSettings,
+    nodeId?: string,
+  ) => number;
+  computeModelCountIndependentOfMachineCount?: (
+    settings: Record<string, unknown>,
+    globalSettings?: GlobalSettings,
+    nodeId?: string,
+  ) => number;
+  computeMachineSpace?: (
+    settings: Record<string, unknown>,
+    globalSettings?: GlobalSettings,
+    nodeId?: string,
+  ) => number;
+  computeMachineSpaceIndependentOfMachineCount?: (
+    settings: Record<string, unknown>,
+    globalSettings?: GlobalSettings,
+    nodeId?: string,
+  ) => number;
+}

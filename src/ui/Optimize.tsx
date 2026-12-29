@@ -1,0 +1,74 @@
+import type { Effort } from '../generate/optimize';
+import type { Goal, Together } from '../generate/score';
+import { applyOptimize, startOptimize, stopOptimize, useOptimize } from '../state/optimize';
+import { usePlanner } from '../state/store';
+import { money } from './labels';
+import { Switch } from './Switch';
+
+const TOGETHER: [Together, string, string][] = [
+  ['off', 'Anywhere', 'Machines stand wherever they save the most.'],
+  ['machine', 'Group equal machines', 'All drills stand together, all furnaces together, and so on.'],
+  ['job', 'Group by step of the line', 'Machines with the same recipe step stand together. Equal machines with other jobs may stand elsewhere.'],
+];
+const EFFORT: [Effort, string][] = [['quick', 'Quick'], ['normal', 'Normal'], ['thorough', 'Thorough, about 3 times as long']];
+const GOALS: [Goal, string][] = [['balance', 'Compact with tidy pipes'], ['area', 'Smallest area'], ['tidy', 'Shortest and simplest pipes'], ['models', 'Fewest models'], ['cost', 'Lowest cost']];
+const less = (a: number, b: number) => { const p = a ? Math.round((1 - b / a) * 100) : 0; return p > 0 ? `-${p}%` : p < 0 ? `+${-p}%` : 'same'; };
+
+export function Optimize() {
+  const { goal, together, effort, even, phase, done, text, before, best } = useOptimize(), running = phase === 'running', now = best?.score ?? before;
+  const locked = usePlanner((s) => s.design.layout.parts.some((p) => p.locked) || !!s.design.layout.areas?.length);
+  const parts = usePlanner((s) => s.design.layout.parts), valves = (l: readonly { partId: string }[]) => l.filter((p) => /_valve_control$/.test(p.partId)).length, old = valves(parts), fresh = valves(best?.layout.parts ?? parts);
+  const { clipping, quantum } = usePlanner((s) => s.design.layout.settings);
+  const rows = before && now ? [
+    ['Area', `${before.area.toLocaleString('en-US')}`, `${now.area.toLocaleString('en-US')}`, less(before.area, now.area)],
+    ['Size', `${before.width} x ${before.height}`, `${now.width} x ${now.height}`, ''],
+    ['Pipe tiles', before.pipes.toLocaleString('en-US'), now.pipes.toLocaleString('en-US'), less(before.pipes, now.pipes)],
+    ...(together === 'off' ? [] : [['Scattered', String(before.stray), String(now.stray), less(before.stray, now.stray)]]),
+    ['Models', before.models.toLocaleString('en-US'), now.models.toLocaleString('en-US'), less(before.models, now.models)],
+    ...(even || old || fresh ? [['Valves', String(old), String(fresh), '']] : []),
+    ['Cost', money(before.cost), money(now.cost), less(before.cost, now.cost)],
+  ] : [];
+  return (
+    <aside className="inspector" aria-label="Optimize">
+      <section>
+        <div className="title"><h2>Optimize</h2><button onClick={() => { stopOptimize(); useOptimize.setState({ open: false }); }} aria-label="Close">✕</button></div>
+        <p>Moves and turns the machines and lays all pipes, poles and wires again. The machines and what flows between them stay the same.</p>
+        <label>Goal
+          <select value={goal} disabled={running} onChange={(e) => { useOptimize.setState({ goal: e.target.value as Goal }); e.currentTarget.blur(); }}>
+            {GOALS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select>
+        </label>
+        <label>Machines
+          <select value={together} disabled={running} onChange={(e) => { useOptimize.setState({ together: e.target.value as Together }); e.currentTarget.blur(); }}>
+            {TOGETHER.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select>
+        </label>
+        <p className="muted">{TOGETHER.find(([id]) => id === together)![2]}</p>
+        <label>Search
+          <select value={effort} disabled={running} onChange={(e) => { useOptimize.setState({ effort: e.target.value as Effort }); e.currentTarget.blur(); }}>
+            {EFFORT.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </select>
+        </label>
+        <Switch label="Valves" title="Divides what machines share evenly" options={[['off', 'Off'], ['on', 'On']]} value={even ? 'on' : 'off'} onChange={(v) => { if (!running) useOptimize.setState({ even: v === 'on' }); }} />
+        <p className="muted">{even ? 'Each machine on a shared pipe gets a valve ($5,000) that sends it exactly what it needs. The last one takes the rest. This needs more space. The build guide gives the setting of each valve. Assumed: a valve for items sends at most 60/s to its sides together.' : 'Shared pipes have no valves. Switch on to divide evenly.'}</p>
+        <div className="row">
+          {running ? <button onClick={stopOptimize}>Stop</button> : <button className={best ? undefined : 'primary'} onClick={() => startOptimize(phase !== 'idle')} title={phase === 'idle' ? undefined : 'Tries other arrangements, from the layout on the grid'}>{phase === 'idle' ? 'Start' : 'Try again'}</button>}
+          {best && <button className="primary" onClick={applyOptimize}>{running ? 'Stop and apply' : 'Apply'}</button>}
+        </div>
+        {phase !== 'idle' && <>
+          <progress value={done} max={1} aria-label="Progress" />
+          <p className="muted" aria-live="polite">{running ? `${text}...` : phase === 'stopped' ? 'Stopped.' : best ? 'Finished.' : 'Finished. Nothing better was found.'}</p>
+        </>}
+        {rows.length > 0 && (
+          <table className="compare">
+            <thead><tr><th /><th>Now</th><th>{best ? 'Best so far' : 'Nothing yet'}</th><th /></tr></thead>
+            <tbody>{rows.map(([name, a, b, d]) => <tr key={name}><th>{name}</th><td>{a}</td><td>{best ? b : ''}</td><td className={d?.startsWith('-') ? 'ok' : 'muted'}>{best ? d : ''}</td></tr>)}</tbody>
+          </table>
+        )}
+        <p className="muted">The result is a good one, but not proven to be the best there is. It never breaks a rule that the layout did not break before.</p>
+        <p className="muted">{locked ? 'Locked machines and areas stay as they are.' : 'Lock machines or areas that have to stay where they are.'}</p>
+        <p className="muted">{clipping && quantum !== 'off' ? 'It may clip machines into each other and use quantum piping and dual piping.' : clipping ? 'It may clip machines into each other. Switch on Quantum piping for more, such as dual piping.' : quantum !== 'off' ? 'It may use quantum piping and dual piping. Switch on Clipping for more.' : 'Switch on Clipping or Quantum piping at the top to save more space.'} The build guide marks these places.</p>
+      </section>
+    </aside>
+  );
+}

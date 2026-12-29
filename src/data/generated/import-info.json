@@ -1,0 +1,25 @@
+{
+  "source": "source/ and machine-mapping/machine-ports.json",
+  "importedOn": "2026-12-28",
+  "sourceHash": "6f2d7599f30de8ad46af1e05f9a35f24d368fd8dc2be49c9651a6987a87c9700",
+  "summary": {
+    "1.0": {
+      "machines": 183,
+      "products": 228,
+      "recipes": 494,
+      "specialRecipes": 94,
+      "verified": 0,
+      "fromWiki": 164,
+      "incomplete": 19
+    },
+    "1.1": {
+      "machines": 197,
+      "products": 233,
+      "recipes": 518,
+      "specialRecipes": 125,
+      "verified": 16,
+      "fromWiki": 161,
+      "incomplete": 20
+    }
+  }
+}

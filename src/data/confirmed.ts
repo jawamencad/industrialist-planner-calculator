@@ -1,0 +1,47 @@
+import type { PartDef } from '../engine/types';
+
+/**
+ * Machines that the game keeps apart, with the radius of the circle it shows while placing one.
+ * The Mineshaft Drill is measured from the user's screenshot (59.98 tiles, centred on the drill).
+ * The wiki says the Large Pumpjack has such a circle too, but not how large it is.
+ */
+export const SPACING: Record<string, number | null> = { m_mineshaft_drill: 60, m_large_pumpjack: null };
+
+/**
+ * How many tiles of each side may overlap other machines: top, right, bottom, left. From the user, and
+ * the same as the wiki drawings of the Electrolysis Plant and the Grinder, which the import leaves out
+ * because they are drawn in another size.
+ * The Large Turbine has no drawing. The wiki shows its inlet side sharing 1 tile with a Boiler, so that side has
+ * to be soft. Its other sides count as solid until they are known.
+ */
+export const SOFT_EDGES: Record<string, [number, number, number, number]> = {
+  m_electrolysis_plant: [1, 1, 1, 1], m_chemical_reactor: [1, 1, 1, 1], m_industrial_electric_furnace: [1, 1, 1, 1], m_electric_furnace: [1, 1, 1, 1],
+  m_grinder: [0, 1, 0, 1], m_large_turbine: [0, 0, 0, 1],
+};
+
+/**
+ * The parts of a tree farm. `reach` is the radius in tiles of the circle that the game shows, measured in
+ * the user's screenshots: 60.1 for the controller, 27.45 for the harvester and 12.4 for the sprinkler, each
+ * around the middle of the machine. A part counts as soon as its nearest edge is inside. That follows from
+ * the wiki: a sprinkler waters a tree whose middle is 14.6 tiles away and whose edge is 12.2 away, but not one
+ * whose edge is 14 away. A harvester in the wiki's guide has to reach a tree 29.5 away, with its edge at 26.8.
+ * The Igloo Farm Controller was not measured. It is taken to be like the other one.
+ */
+export const FARM: Record<string, Pick<PartDef, 'farm' | 'reach'>> = {
+  m_tree_farm_controller: { farm: 'controller', reach: 60 }, m_igloo_farm_controller: { farm: 'controller', reach: 60 },
+  m_farm_harvester: { farm: 'harvester', reach: 27.4 }, m_tree_farm_sprinkler: { farm: 'sprinkler', reach: 12.4 },
+  m_tree_farm_output: { farm: 'output' }, m_tree_farm_water_tank: { farm: 'tank' },
+  m_tree: { farm: 'tree' }, m_classic_tree: { farm: 'tree' }, m_christmas_tree: { farm: 'tree' }, m_candy_cane_tree: { farm: 'tree' },
+};
+const TREE = { note: 'Needs no pipes or wires. A Tree Farm Sprinkler and a Farm Harvester have to be in range.', status: 'from-wiki' as const };
+
+/**
+ * Facts about machines that the user confirmed from the game and that the other sources do not have.
+ * A machine with a `status` has exactly the ports in our data, so it counts as mapped.
+ */
+export const CONFIRMED: Record<string, { note: string; status?: PartDef['dataStatus'] }> = {
+  m_farm_harvester: { note: 'Needs no pipes or wires. It drops logs off at the nearest Tree Farm Output in its range, and runs on the power of a Tree Farm Controller it is in range of.', status: 'verified' },
+  m_tree_farm_sprinkler: { note: 'Needs no pipes or wires. It takes water from a Tree Farm Water Tank of the same farm. One tank serves 3 sprinklers.', status: 'from-wiki' },
+  m_tree_farm_water_tank: { note: 'One tank serves 3 sprinklers. Only one tank of a farm needs water. The others raise the number of sprinklers without it.' },
+  m_tree: TREE, m_classic_tree: TREE, m_christmas_tree: TREE, m_candy_cane_tree: TREE,
+};

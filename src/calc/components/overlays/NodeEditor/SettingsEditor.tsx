@@ -1,0 +1,272 @@
+// @ts-nocheck
+// Copied from the Industrialist Calculator (MIT) by tools/import-engine.mjs. Do not edit here.
+import type { Recipe } from '../../../types/data';
+import type { GameVersion } from '../../../data/gameVersions';
+import type {
+  ProductSettingDefinition,
+  SelectSettingDefinition,
+  SettingDefinition,
+} from '../../../types/specialRecipes';
+import { getSpecialRecipe } from '../../../data/registry';
+import { useNodeEditorStore } from './NodeEditorContext';
+import { useFlowResultStore } from '../../../stores/useFlowResultStore';
+import { useGlobalSettingsStore } from '../../../stores/useGlobalSettingsStore';
+import { useFlowStore } from '../../../stores/useFlowStore';
+import { useDashboardStore } from '../../../stores/useDashboardStore';
+import type { ResearchInfrastructureStats } from '../../../utils/researchInfrastructure';
+import type { GlobalSettings } from '../../../types/globalSettings';
+import { ValidatedNumberInput } from '../../shared/ValidatedNumberInput';
+import { SearchDropdown } from '../../shared/SearchDropdown';
+import { buildHandleId } from '../../../utils/idGenerator';
+import { getAllProducts } from '../../../data/lookup';
+import { RefrigerationLoopSection } from './RefrigerationLoopSection';
+import styles from './NodeEditor.module.css';
+
+interface SettingsEditorProps {
+  recipe: Recipe;
+  nodeId: string;
+  gameVersion: GameVersion;
+  onClose: () => void;
+}
+
+interface SettingItemProps {
+  nodeId: string;
+  settingKey: string;
+  def: SettingDefinition;
+  inputIndex: number | undefined;
+  isConnected: boolean;
+  value: unknown;
+  updateSetting: (key: string, val: unknown) => void;
+  resolvedSettings: Record<string, unknown>;
+  globalSettings: GlobalSettings;
+  temperatures: Record<number, number>;
+  helpers: {
+    resolveProduct: (side: 'input' | 'output', index: number) => string;
+    hasConnection: (side: 'input' | 'output', index: number) => boolean;
+  };
+  researchInfrastructure: ResearchInfrastructureStats;
+  gameVersion?: GameVersion;
+}
+
+function getProductOptions(def: ProductSettingDefinition, gameVersion?: GameVersion) {
+  const productType = def.productType ?? 'Fluid';
+  return getAllProducts(gameVersion).filter((p) => p.type === productType);
+}
+
+function getSelectOptions(
+  def: SelectSettingDefinition,
+  settings: Record<string, unknown>,
+  globalSettings: GlobalSettings,
+) {
+  return def.getOptions?.(settings, globalSettings) ?? def.options;
+}
+
+function SettingItem({
+  nodeId,
+  settingKey,
+  def,
+  inputIndex,
+  isConnected,
+  value,
+  updateSetting,
+  resolvedSettings,
+  globalSettings,
+  temperatures,
+  helpers,
+  researchInfrastructure,
+  gameVersion,
+}: SettingItemProps) {
+  const propagatedTemp = useFlowResultStore((s) => s.inputTemps[nodeId]?.[inputIndex ?? -1]);
+  const displayValue = isConnected && propagatedTemp !== undefined ? propagatedTemp : value;
+
+  const labelText = def.dynamicLabel
+    ? def.dynamicLabel(resolvedSettings, globalSettings, {
+        researchInfrastructure,
+        temperatures,
+        helpers,
+      })
+    : def.label;
+  const maxValue =
+    def.type === 'number'
+      ? (def.getMax?.(resolvedSettings, globalSettings, { temperatures, helpers }) ?? def.max)
+      : undefined;
+  const productOptions = def.type === 'product' ? getProductOptions(def, gameVersion) : [];
+  const productDropdownOptions = productOptions.map((product) => ({
+    value: product.id,
+    label: product.name,
+  }));
+  const selectOptions =
+    def.type === 'select' ? getSelectOptions(def, resolvedSettings, globalSettings) : [];
+  const selectDisplayValue =
+    def.type === 'select' && selectOptions.some((opt) => opt.value === displayValue)
+      ? displayValue
+      : def.type === 'select'
+        ? selectOptions.some((opt) => opt.value === def.default)
+          ? def.default
+          : (selectOptions[0]?.value ?? '')
+        : '';
+  const productDisplayValue =
+    def.type === 'product' && productOptions.some((p) => p.id === displayValue)
+      ? (displayValue as string)
+      : def.type === 'product'
+        ? productOptions.some((p) => p.id === def.default)
+          ? def.default
+          : ''
+        : '';
+
+  return (
+    <div
+      className={styles['node-editor-group']}
+      data-tutorial-node-editor={`setting-${settingKey}`}
+    >
+      <label>{labelText}</label>
+      {def.type === 'number' && (
+        <ValidatedNumberInput
+          value={displayValue as number}
+          onChange={(val) => updateSetting(settingKey, val)}
+          defaultValue={def.default as number}
+          allowDecimals={def.step !== 1}
+          allowNegatives={true}
+          min={def.min}
+          max={maxValue}
+          step={def.step}
+          className={styles['node-editor-input']}
+          disabled={isConnected}
+        />
+      )}
+      {def.type === 'select' && (
+        <select
+          value={String(selectDisplayValue)}
+          onChange={(e) => {
+            const selectedOption = selectOptions.find(
+              (opt) => String(opt.value) === e.target.value,
+            );
+            updateSetting(settingKey, selectedOption?.value ?? e.target.value);
+          }}
+          className={styles['node-editor-input']}
+          disabled={isConnected}
+        >
+          {selectOptions.map((opt) => (
+            <option key={String(opt.value)} value={opt.value as string | number}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
+      )}
+      {def.type === 'product' && (
+        <SearchDropdown
+          value={productDisplayValue}
+          options={productDropdownOptions}
+          onChange={(selectedProductId) => updateSetting(settingKey, selectedProductId)}
+          placeholder={
+            productDropdownOptions.length === 0
+              ? `No ${def.productType ?? 'Fluid'} products`
+              : 'Search & select product...'
+          }
+          disabled={isConnected || productDropdownOptions.length === 0}
+        />
+      )}
+    </div>
+  );
+}
+
+export function SettingsEditor({ recipe, nodeId, gameVersion, onClose }: SettingsEditorProps) {
+  const sr = getSpecialRecipe(recipe.id, gameVersion);
+  const settings = useNodeEditorStore((s) => s.settings);
+  const updateSetting = useNodeEditorStore((s) => s.updateSetting);
+  const globalSettings = useGlobalSettingsStore((s) => s.settings);
+  const edges = useFlowStore((s) => s.edges);
+  const inputTempsMap = useFlowResultStore((s) => s.inputTemps[nodeId]);
+  const resolvedProducts = useFlowResultStore((s) => s.resolvedProducts);
+  const researchInfrastructure = useDashboardStore((s) => s.researchInfrastructure);
+
+  if (!sr) {
+    return (
+      <div className={styles['node-editor-empty']}>No settings available for this recipe.</div>
+    );
+  }
+
+  const inputToSettingKey = sr.thermal?.inlets ?? {};
+  const settingKeyToInputIndex: Record<string, number> = {};
+  for (const [inpIdxStr, settingK] of Object.entries(inputToSettingKey)) {
+    settingKeyToInputIndex[settingK] = Number(inpIdxStr);
+  }
+
+  const resolvedSettings = settings;
+  const visibilitySettings = {
+    ...settings,
+    ...Object.fromEntries(
+      Object.entries(sr.settings).map(([key, def]) => [key, settings[key] ?? def.default]),
+    ),
+  };
+  const helpers = {
+    globalSettings,
+    resolveProduct: (side: 'input' | 'output', index: number) =>
+      resolvedProducts[buildHandleId(nodeId, side, index)] ?? '',
+    hasConnection: (side: 'input' | 'output', index: number) => {
+      const handleId = buildHandleId(nodeId, side, index);
+      return edges.some(
+        (edge) =>
+          !edge.id.startsWith('proxy-') &&
+          (side === 'input' ? edge.targetHandle : edge.sourceHandle) === handleId,
+      );
+    },
+  };
+  const temperatures: Record<number, number> = {};
+  for (const [inputIndexText, settingKey] of Object.entries(inputToSettingKey)) {
+    const inputIndex = Number(inputIndexText);
+    const isConnected = helpers.hasConnection('input', inputIndex);
+    const connectedTemperature = isConnected ? inputTempsMap?.[inputIndex] : undefined;
+    const manualTemperature = settings[settingKey] ?? sr.settings[settingKey]?.default;
+    const temperature = connectedTemperature ?? manualTemperature;
+    if (typeof temperature === 'number' && Number.isFinite(temperature)) {
+      temperatures[inputIndex] = temperature;
+    }
+  }
+
+  return (
+    <div className={styles['settings-editor']}>
+      {sr.description && <div className={styles['node-editor-description']}>{sr.description}</div>}
+      {Object.entries(sr.settings).map(([key, def]) => {
+        if (def.visibleWhen && !def.visibleWhen(visibilitySettings)) return null;
+        const value = settings[key] ?? def.default;
+        const inputIndex = settingKeyToInputIndex[key];
+        const inputHandleId =
+          inputIndex !== undefined ? buildHandleId(nodeId, 'input', inputIndex) : null;
+        const isConnected =
+          inputHandleId !== null &&
+          edges.some(
+            (edge) => !edge.id.startsWith('proxy-') && edge.targetHandle === inputHandleId,
+          );
+
+        return (
+          <SettingItem
+            key={key}
+            nodeId={nodeId}
+            settingKey={key}
+            def={def}
+            inputIndex={inputIndex}
+            isConnected={isConnected}
+            value={value}
+            updateSetting={updateSetting}
+            resolvedSettings={resolvedSettings}
+            globalSettings={globalSettings}
+            temperatures={temperatures}
+            helpers={helpers}
+            researchInfrastructure={researchInfrastructure}
+            gameVersion={gameVersion}
+          />
+        );
+      })}
+      {sr.refrigerationLoop && (
+        <RefrigerationLoopSection
+          specialRecipe={sr}
+          definition={sr.refrigerationLoop}
+          nodeId={nodeId}
+          gameVersion={gameVersion}
+          onClose={onClose}
+        />
+      )}
+    </div>
+  );
+}

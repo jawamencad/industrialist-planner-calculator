@@ -1,0 +1,908 @@
+[
+  {
+    "minor": 10,
+    "minorName": "Versioned game data and new processing recipes",
+    "patches": [
+      {
+        "hash": "pending",
+        "version": "v0.10.0",
+        "patch": 0,
+        "date": "2026-12-15",
+        "subject": "feat: add versioned recipes and expand gas processing",
+        "items": [
+          "Added versioned game data and a V1.0 / V1.1 switch above the dashboard. A canvas uses one version at a time.",
+          "Added NGL, Tail Gas, Methane, Helium, and pressurized gases.",
+          "Changed the LNG selling price.",
+          "Added specific heat capacities for fluids based on Tape's Desmos graph.",
+          "Added Gas Condenser, Gas Compressor, Gas Cryogenic Plant, Turbo Expander, Electric Radiator, and Gas Turbine. The Gas Cryogenic Plant and Gas Turbine recipes are temporary while they are being tested.",
+          "Added the Gas Turbine with measured methane setups and a custom mode, the Modular Turbine Control Room, and the Coal Tractor.",
+          "Replaced Refined Gas recipes with Methane.",
+          "Electric Water Heater output temperature now responds to both input and target temperatures.",
+          "Buffed Gasoline recipes.",
+          "Reduced crude oil output from Filtration Plant recipes.",
+          "Replaced Hot Crude Oil with Crude Oil at 600°C. The Crude Oil Separator now requires at least 550°C input; its actual lower limit is unconfirmed.",
+          "Added Heat Exchanger mode to the Boiler.",
+          "Added refrigeration loops to the Gas Cryogenic Plant settings. Pick nitrogen, hydrogen, or helium and the connected compressors, heat exchangers, radiators, and turbo expanders are placed on the canvas.",
+          "Added Foundry settings.",
+          "Reduced Vaporizer output.",
+          "Updated Natural Gas Well behavior and added recipes.",
+          "Added oil fracking recipes.",
+          "Updated the Water Treatment Plant formula (from Awesome Guy)."
+        ]
+      }
+    ]
+  },
+  {
+    "minor": 9,
+    "minorName": "PixiJS canvas and renderer choice",
+    "patches": [
+      {
+        "hash": "pending",
+        "version": "v0.9.1",
+        "patch": 0,
+        "date": "2026-11-01",
+        "subject": "feat: add machine and recipe port definitions",
+        "items": [
+          "Disabled the WebGPU renderer and removed it from renderer selection. PixiJS now uses WebGL, with React Flow retained as a fallback.",
+          "Automatically migrate previously saved WebGPU renderer preferences to WebGL.",
+          "Added machine port definitions, including port IDs, types, directions, positions, widths, sides, and product or power types.",
+          "Added recipe input and output port mappings through port_ids, linking recipe products to their corresponding machine ports."
+        ]
+      },
+      {
+        "hash": "pending",
+        "version": "v0.9.0",
+        "patch": 0,
+        "date": "2026-10-26",
+        "subject": "feat: make PixiJS the default renderer",
+        "items": [
+          "Made PixiJS the default canvas using WebGL, with React Flow available as a selectable renderer and automatic fallback when WebGL is unavailable.",
+          "Kept graph changes, history, solver results, groups, project saves, and tutorial state app-owned while adding Pixi projections and guided interactions.",
+          "Added high-resolution PNG export, shared edge appearance, graph inspection, group proxy handling, and renderer-aware tutorial targets.",
+          "Reduced graph update work by reusing unchanged canvas projections and cached recipe presentations."
+        ]
+      }
+    ]
+  },
+  {
+    "minor": 8,
+    "minorName": "Production planning and optimization",
+    "patches": [
+      {
+        "hash": "pending",
+        "version": "v0.8.12",
+        "patch": 12,
+        "date": "2026-10-17",
+        "subject": "Restore autosaves reliably and keep group edge routes aligned",
+        "items": [
+          "Autosave restore keeps the startup tab identity stable through PWA tab collisions and can recover the newest changed save when a tab has no saved slot.",
+          "Storage read failures can be retried without replacing the preserved autosave.",
+          "Edges between members of a moved group now follow the group, and position undo and redo restore their routes."
+        ]
+      },
+      {
+        "hash": "pending",
+        "version": "v0.8.11",
+        "patch": 11,
+        "date": "2026-10-12",
+        "subject": "Fix graph movement and navigation; strengthen validation and quality checks",
+        "items": [
+          "Added parser-based design-rule checks for theme-token colors, flat styling, functional motion exceptions, and the exact legacy inline-style baseline.",
+          "Hardened save migrations, validation, and persistence writes so unsupported or malformed data does not overwrite the recoverable original; improved save recovery flows.",
+          "Research saves now validate game modes, research IDs, prerequisite unlocks, and mode-restricted technologies; Sandbox modes derive unlocks from the active research list.",
+          "Correctly migrate v3 saves without a game month to v4, while preserving months from saves written by the previous app format.",
+          "Improved temperature-convergence diagnostics and validation of game data, recipe references, and calculation inputs.",
+          "Added regression coverage for migration and storage failures, calculation validation, and connected production flows, with CI quality gates for design rules, lint, formatting, build, and tests.",
+          "Updated brace-expansion to 5.0.12 and source-map-js to 1.2.2 to address reported vulnerabilities.",
+          "Adjusted the canvas footprints of the Quarry and Steam Condenser.",
+          "Self-loop edge routes now move with their node, and drag undo/redo restores the route points.",
+          "Edge popup center buttons now use the current source and target node positions after moves."
+        ]
+      },
+      {
+        "hash": "pending",
+        "version": "v0.8.10",
+        "patch": 10,
+        "date": "2026-10-07",
+        "subject": "feat: integrate research RP calculator and improve canvas inspection",
+        "items": [
+          "Replaced the Machine overlay with a Research overlay that calculates station RP/s, RP caps, and satellite boosts from canvas recipes.",
+          "Added target RP and research-chain projections with zoomable RP-over-time graphs, point inspection, and improved rate and time calculations.",
+          "Credited the Industrialist Wiki as the source for the research station and satellite formulas.",
+          "Click canvas connections to inspect their product, allocated flow rate, and source and target machines; machine links center the canvas with animation.",
+          "Improved recipe selector sort indicators with a brighter, single direction arrow."
+        ]
+      },
+      {
+        "hash": "pending",
+        "version": "v0.8.9",
+        "patch": 9,
+        "date": "2026-10-04",
+        "subject": "fix: stabilize autocomplete and optimization behavior",
+        "items": [
+          "Autocomplete no longer compounds special-recipe sizing between passes, and recipes already on the canvas are kept in the plan.",
+          "Ratio Optimizer and Complete Production now remember separate metric settings. Power Output was removed from optimizer metrics; the optimizer now minimizes Produced Pollution while the dashboard keeps Net Pollution.",
+          "Autocomplete errors include a downloadable trace. When recipe settings cycle, it re-solves locked route choices, updates temperatures, and applies a plan only after the generated graph passes verification.",
+          "Native flow checks now use the shared precision tolerances, avoiding failures on negligible numerical residuals."
+        ]
+      },
+      {
+        "hash": "pending",
+        "version": "v0.8.8",
+        "patch": 8,
+        "date": "2026-09-30",
+        "subject": "feat: add offline support and a 404 page",
+        "items": [
+          "The app can be installed and reopens its cached shell offline after it has loaded once. Product icons and solver files are cached after download.",
+          "Before a service-worker update, open tabs save their graphs. A failed save leaves the current session open and offers a retry.",
+          "Autosaves are separated by browser tab and are written when a tab is hidden, helping prevent one tab from overwriting another.",
+          "Unknown app paths now show a 404 page. The service worker also keeps the solver license notice available offline.",
+          "The data comparator explains when wiki data has not been fetched yet."
+        ]
+      },
+      {
+        "hash": "pending",
+        "version": "v0.8.7",
+        "patch": 7,
+        "date": "2026-09-30",
+        "subject": "fix: improve machine precision, autocomplete convergence, and optimizer summaries",
+        "items": [
+          "Whole-machine rounding now handles values just above an integer consistently in JavaScript and the native solver.",
+          "Documented and checked the rounding tolerance used by machine-count objectives.",
+          "Autocomplete now sizes special recipes from their original settings on each pass, so repeated solves do not compound changes.",
+          "Temperature and recipe-setting changes are included when checking whether autocomplete has settled; it reports an error if they keep changing.",
+          "Optimizer summaries now use the counts and flows that Apply will put on the canvas. Totals stay the same when no changes are needed."
+        ]
+      },
+      {
+        "hash": "pending",
+        "version": "v0.8.6",
+        "patch": 6,
+        "date": "2026-09-24",
+        "subject": "data: update facility recipes and recipe names",
+        "items": [
+          "Updated Advanced Oxidation Plant recipe values.",
+          "Updated Ore Enrichment Facility recipe values.",
+          "Renamed recipes for clearer naming and consistency."
+        ]
+      },
+      {
+        "hash": "pending",
+        "version": "v0.8.5",
+        "patch": 5,
+        "date": "2026-09-17",
+        "subject": "fix: correct Tree Farm computations",
+        "items": ["Fixed Tree Farm computations.", "Update Electric Water Heater power use."]
+      },
+      {
+        "hash": "pending",
+        "version": "v0.8.4",
+        "patch": 4,
+        "date": "2026-09-14",
+        "subject": "fix: simplify native SCIP execution and stabilize thermal solving",
+        "items": [
+          "The optimizer now uses a single-threaded SCIP WebAssembly build in its browser Worker; it no longer needs cross-origin isolation.",
+          "Balancing temperature-sensitive recipes now uses the full connected graph and current solve results.",
+          "Unconnected Boilers and Heat Exchangers now show the same outputs in the selector and on the canvas. Connected recipes still use propagated temperatures."
+        ]
+      },
+      {
+        "hash": "pending",
+        "version": "v0.8.3",
+        "patch": 3,
+        "date": "2026-09-01",
+        "subject": "fix: harden wiki data comparison and proxy errors",
+        "items": [
+          "Improved wiki data comparison when records or proxy responses are incomplete.",
+          "Added restore and delete controls for special and modular recipe data.",
+          "Corrected Modular Diesel Engine power and component calculations, and fixed several optimizer and autocomplete cases."
+        ]
+      },
+      {
+        "hash": "pending",
+        "version": "v0.8.2",
+        "patch": 2,
+        "date": "2026-08-25",
+        "subject": "fix: correct Chemical Plant formula",
+        "items": ["Corrected the Chemical Plant formula."]
+      },
+      {
+        "hash": "pending",
+        "version": "v0.8.1",
+        "patch": 1,
+        "date": "2026-08-21",
+        "subject": "fix: improve production-chain placement, recipes, solver reliability, and tutorials",
+        "items": [
+          "Recipe nodes now appear closer to the port where they were added, and the first-chain tutorial uses Gearbox as its example.",
+          "The balancer now shares supply across multiple connected inputs before changing machine counts.",
+          "Updated Research Station 3, Satellite Dish Controller, HV Transformer, and recipes with discardable outputs.",
+          "Added experimental Complete Production, which searches for upstream recipes for existing targets.",
+          "Machine counts can now be locked or capped, and both limits are shown on the canvas and respected by Compute.",
+          "Aligned solver tolerances and improved Data Comparator sorting."
+        ]
+      },
+      {
+        "hash": "pending",
+        "version": "v0.8.0",
+        "patch": 0,
+        "date": "2026-07-14",
+        "subject": "feat: rebuild ratio optimization around native SCIP and configurable objectives",
+        "items": [
+          "Replaced the ratio solver with a native SCIP and SoPlex WebAssembly model that runs in a browser Worker.",
+          "Compute now reduces shortages and sink excess before optimizing the metrics you choose. Metrics can be weighted and ordered by priority.",
+          "Added whole-machine accounting for machine cost, space, and model count, alongside faster fractional estimates.",
+          "Added result comparisons for machine counts, power, pollution, cost, space, and model count. Production Stats also gained separate MV/HV power totals, profit, and research infrastructure totals.",
+          "Improved handling of large targets, infinite-cost machines, flow scaling, and returned solver values.",
+          "Moved native solves into a reusable Worker with progress updates, telemetry, and cancellation. Added a pinned Docker build and native smoke tests for the WebAssembly bundle."
+        ]
+      }
+    ]
+  },
+  {
+    "minor": 7,
+    "minorName": "Tutorials, saves, and solver improvements",
+    "patches": [
+      {
+        "hash": "5a106e9",
+        "version": "v0.7.0",
+        "patch": 0,
+        "date": "2026-06-22",
+        "subject": "stuff",
+        "items": [
+          "Added the site map, search indexing rules, and page preview metadata.",
+          "Updated where Vite writes the production build."
+        ]
+      },
+      {
+        "hash": "0120ba6",
+        "version": "v0.7.1",
+        "patch": 1,
+        "date": "2026-06-22",
+        "subject": "help overlay",
+        "items": [
+          "Added a searchable Help panel with Start, Controls, and Troubleshoot topics.",
+          "Help topics can be searched by keyword."
+        ]
+      },
+      {
+        "hash": "903dd5d",
+        "version": "v0.7.2",
+        "patch": 2,
+        "date": "2026-06-25",
+        "subject": "ongod, tutorials",
+        "items": [
+          "Added guided walkthroughs for a first production chain, groups, and Data Manager.",
+          "Tutorials highlight the relevant controls and offer a prompt the first time you open the app."
+        ]
+      },
+      {
+        "hash": "f6d63dc",
+        "version": "v0.7.3",
+        "patch": 3,
+        "date": "2026-06-25",
+        "subject": "tips",
+        "items": [
+          "Added canvas, solver, recipe, and save tips to Help.",
+          "The optimizer loading screen now shows a rotating selection of those tips."
+        ]
+      },
+      {
+        "hash": "9e8fa8a",
+        "version": "v0.7.4",
+        "patch": 4,
+        "date": "2026-06-26",
+        "subject": "feat: expand historical release notes and optimize help panel loading",
+        "items": [
+          "Added earlier release notes to the Help panel.",
+          "Fixed a package loading issue that prevented the app from starting."
+        ]
+      },
+      {
+        "hash": "f8a5d3c",
+        "version": "v0.7.5",
+        "patch": 5,
+        "date": "2026-06-26",
+        "subject": "feat: bundle database overrides in saves, add custom filter, and resolve lint bugs",
+        "items": [
+          "Data Manager can filter to custom or changed records.",
+          "Save files can include custom data overrides. The Save Manager marks these saves and asks whether to load their data along with the canvas.",
+          "If custom data in a save is invalid, you can still load its canvas without those overrides."
+        ]
+      },
+      {
+        "hash": "a4d3e2f",
+        "version": "v0.7.6",
+        "patch": 6,
+        "date": "2026-06-28",
+        "subject": "feat: optimize sink priority solver weights and machine scaling rules",
+        "items": [
+          "Updated sink handling for dumps, burners, generators, and variable-capacity ports.",
+          "Fixed machine-count scaling for recipe ports that are independent of machine count."
+        ]
+      },
+      {
+        "hash": "e63a8d4",
+        "version": "v0.7.7",
+        "patch": 7,
+        "date": "2026-07-01",
+        "subject": "feat: standardize depot and single-input burner/dump/incinerator recipe semantics",
+        "items": [
+          "Corrected how depots, burners, dumps, and incinerators report capacity and flow.",
+          "The Item Dump now handles two variable inputs and reports pollution from its actual flow."
+        ]
+      },
+      {
+        "hash": "37fbc5a",
+        "version": "v0.7.8",
+        "patch": 8,
+        "date": "2026-07-05",
+        "subject": "feat: allow arbitrary bends on orthogonal edges and overhaul auto layout",
+        "items": [
+          "Auto Layout now arranges larger graphs more consistently, including groups and right-angle connections.",
+          "Selected right-angle connections can be reshaped with additional bends."
+        ]
+      },
+      {
+        "hash": "pending",
+        "version": "v0.7.9",
+        "patch": 9,
+        "date": "2026-07-06",
+        "subject": "fix: finalize auto layout pipeline and harden PNG export",
+        "items": [
+          "Improved Auto Layout for connected recipes, feedback loops, and groups.",
+          "Fixed PNG exports in Firefox, where some canvas text and connections could disappear."
+        ]
+      }
+    ]
+  },
+  {
+    "minor": 6,
+    "minorName": "Data Manager and recipe editor",
+    "patches": [
+      {
+        "hash": "464688d",
+        "version": "v0.6.0",
+        "patch": 0,
+        "date": "2026-06-06",
+        "subject": "recipe editor, yeah, special recipe read only for now",
+        "items": ["Added recipe editing, with reset controls for special recipes."]
+      },
+      {
+        "hash": "54ffc5d",
+        "version": "v0.6.1",
+        "patch": 1,
+        "date": "2026-06-07",
+        "subject": "comparators",
+        "items": ["Added the Wiki comparison tab and the service it uses to fetch game data."]
+      },
+      {
+        "hash": "4bb86d0",
+        "version": "v0.6.2",
+        "patch": 2,
+        "date": "2026-06-07",
+        "subject": "cache of buckets",
+        "items": [
+          "Cached Wiki data in the browser, with a notice when the cache may be out of date."
+        ]
+      },
+      {
+        "hash": "2fc0076",
+        "version": "v0.6.3",
+        "patch": 3,
+        "date": "2026-06-08",
+        "subject": "data comparators",
+        "items": ["Added side-by-side comparisons for products, machines, and recipes."]
+      },
+      {
+        "hash": "c2a16bc",
+        "version": "v0.6.4",
+        "patch": 4,
+        "date": "2026-06-08",
+        "subject": "finished comparator",
+        "items": ["Added filters and change counts to Wiki comparisons."]
+      },
+      {
+        "hash": "5609288",
+        "version": "v0.6.5",
+        "patch": 5,
+        "date": "2026-06-08",
+        "subject": "some reductions",
+        "items": ["Unified the Data Manager tab styling."]
+      },
+      {
+        "hash": "00245b0",
+        "version": "v0.6.6",
+        "patch": 6,
+        "date": "2026-06-09",
+        "subject": "lp solver reductions",
+        "items": [
+          "Added detailed solver failure reports, including the affected products and flows."
+        ]
+      },
+      {
+        "hash": "e6d0b6f",
+        "version": "v0.6.7",
+        "patch": 7,
+        "date": "2026-06-12",
+        "subject": "some fixes, variant recipes also",
+        "items": [
+          "Added recipe variants and group proxy ports. Expanded the Machine Editor fields."
+        ]
+      },
+      {
+        "hash": "2d54ac7",
+        "version": "v0.6.8",
+        "patch": 8,
+        "date": "2026-06-13",
+        "subject": "fixes to auto layout",
+        "items": ["Improved Auto Layout for groups and larger production graphs."]
+      },
+      {
+        "hash": "c5e0092",
+        "version": "v0.6.9",
+        "patch": 9,
+        "date": "2026-06-14",
+        "subject": "nearly done variants",
+        "items": [
+          "Added checks for incompatible connections and completed recipe variant support. The optimizer now starts in the background."
+        ]
+      },
+      {
+        "hash": "4ab0bfa",
+        "version": "v0.6.10",
+        "patch": 10,
+        "date": "2026-06-20",
+        "subject": "temp mins, performance fixes, and a working cpp calc!!!!!!!!",
+        "items": [
+          "Set the lowest allowed temperature to absolute zero and added Coal Power Plant calculations."
+        ]
+      },
+      {
+        "hash": "45a751c",
+        "version": "v0.6.11",
+        "patch": 11,
+        "date": "2026-06-20",
+        "subject": "turbine fixes",
+        "items": [
+          "Corrected fuel and power calculations for Modular Turbines and Coal Power Plants."
+        ]
+      },
+      {
+        "hash": "87fb87a",
+        "version": "v0.6.12",
+        "patch": 12,
+        "date": "2026-06-22",
+        "subject": "a few more recipes",
+        "items": [
+          "Added Hand Pump, Energy Wheel, and Hand Crank data, plus power use and output labels on the canvas."
+        ]
+      }
+    ]
+  },
+  {
+    "minor": 5,
+    "minorName": "Groups and canvas layout",
+    "patches": [
+      {
+        "hash": "e1fa718",
+        "version": "v0.5.0",
+        "patch": 0,
+        "date": "2026-06-05",
+        "subject": "foundation for group nodes",
+        "items": ["Added the first version of groups to the canvas, data model, and solver."]
+      },
+      {
+        "hash": "88e0401",
+        "version": "v0.5.1",
+        "patch": 1,
+        "date": "2026-06-06",
+        "subject": "expanded group nodes, todo collapsed",
+        "items": ["Added the Group Editor and controls for creating and naming groups."]
+      },
+      {
+        "hash": "6e02a63",
+        "version": "v0.5.2",
+        "patch": 2,
+        "date": "2026-06-06",
+        "subject": "collapsed group node",
+        "items": ["Groups can now collapse into a single block with connected proxy ports."]
+      },
+      {
+        "hash": "65c81a0",
+        "version": "v0.5.3",
+        "patch": 3,
+        "date": "2026-06-06",
+        "subject": "fixes to group nodes",
+        "items": ["Fixed group placement and added group support to the Dashboard."]
+      },
+      {
+        "hash": "43efef5",
+        "version": "v0.5.4",
+        "patch": 4,
+        "date": "2026-06-06",
+        "subject": "muhahaeheaheahe better auto layout respecting group nodes and shi",
+        "items": ["Updated Auto Layout to arrange groups and their contents."]
+      }
+    ]
+  },
+  {
+    "minor": 4,
+    "minorName": "Ratio optimizer and special recipes",
+    "patches": [
+      {
+        "hash": "5f0544a",
+        "version": "v0.4.0",
+        "patch": 0,
+        "date": "2026-05-28",
+        "subject": "some updates to formulas",
+        "items": ["Corrected production formulas for several machines and depots."]
+      },
+      {
+        "hash": "ef6522c",
+        "version": "v0.4.1",
+        "patch": 1,
+        "date": "2026-05-29",
+        "subject": "layout",
+        "items": ["Added Auto Layout to arrange production graphs from left to right."]
+      },
+      {
+        "hash": "e72f190",
+        "version": "v0.4.2",
+        "patch": 2,
+        "date": "2026-05-29",
+        "subject": "improvements to auto layout",
+        "items": ["Improved Auto Layout spacing and reduced crossing connections."]
+      },
+      {
+        "hash": "4155747",
+        "version": "v0.4.3",
+        "patch": 3,
+        "date": "2026-05-29",
+        "subject": "lp solverrrrrr",
+        "items": ["Added the LP Solver overlay, which calculates machine counts for target nodes."]
+      },
+      {
+        "hash": "586b34e",
+        "version": "v0.4.4",
+        "patch": 4,
+        "date": "2026-05-29",
+        "subject": "machine toggles, still have to add tiers and specific machine checkboxes",
+        "items": ["Added a Machine panel for research requirements and machine stats."]
+      },
+      {
+        "hash": "0cea155",
+        "version": "v0.4.5",
+        "patch": 5,
+        "date": "2026-05-30",
+        "subject": "MDEs",
+        "items": ["Added calculations for the Modular Diesel Engine."]
+      },
+      {
+        "hash": "75cd050",
+        "version": "v0.4.6",
+        "patch": 6,
+        "date": "2026-05-30",
+        "subject": "mambo",
+        "items": [
+          "Added research and difficulty filters to the Machine panel, plus special recipe previews in the Node Editor."
+        ]
+      },
+      {
+        "hash": "cc5da95",
+        "version": "v0.4.7",
+        "patch": 7,
+        "date": "2026-05-30",
+        "subject": "recipe car name",
+        "items": ["Fixed recipe names in the Recipe Selector."]
+      },
+      {
+        "hash": "a7c79d2",
+        "version": "v0.4.8",
+        "patch": 8,
+        "date": "2026-05-31",
+        "subject": "fixes \"\"",
+        "items": [
+          "Fixed several canvas and overlay issues. Active connections now show their flow direction."
+        ]
+      },
+      {
+        "hash": "c863f9e",
+        "version": "v0.4.9",
+        "patch": 9,
+        "date": "2026-06-05",
+        "subject": "multi-select",
+        "items": ["Added multi-select so you can move several nodes together."]
+      }
+    ]
+  },
+  {
+    "minor": 3,
+    "minorName": "Themes and connection routing",
+    "patches": [
+      {
+        "hash": "0fb0e70",
+        "version": "v0.3.0",
+        "patch": 0,
+        "date": "2026-05-28",
+        "subject": "theme editorrrrr",
+        "items": ["Added the Theme Editor and a default dark theme."]
+      },
+      {
+        "hash": "638a6ba",
+        "version": "v0.3.1",
+        "patch": 1,
+        "date": "2026-05-28",
+        "subject": "catmul roms on bezier curve edges yeeaaaaaaa",
+        "items": ["Added curved connections and editable control points."]
+      },
+      {
+        "hash": "4d971b0",
+        "version": "v0.3.2",
+        "patch": 2,
+        "date": "2026-05-28",
+        "subject": "adjustable orthogonal edges ye",
+        "items": ["Added draggable bends to right-angle connections."]
+      }
+    ]
+  },
+  {
+    "minor": 2,
+    "minorName": "Recipe settings and edit history",
+    "patches": [
+      {
+        "hash": "55675e3",
+        "version": "v0.2.0",
+        "patch": 0,
+        "date": "2026-05-24",
+        "subject": "special recipesssssssss",
+        "items": [
+          "Added formula-based special recipes and product settings for profit and research."
+        ]
+      },
+      {
+        "hash": "9b7711f",
+        "version": "v0.2.1",
+        "patch": 1,
+        "date": "2026-05-24",
+        "subject": "support for recipe possible inputs and outputs",
+        "items": ["Added optional recipe inputs and outputs for configurable machines."]
+      },
+      {
+        "hash": "ff66b0c",
+        "version": "v0.2.2",
+        "patch": 2,
+        "date": "2026-05-25",
+        "subject": "special recipes almost complete, rahhhhhh",
+        "items": ["Added descriptions and live previews for special recipes."]
+      },
+      {
+        "hash": "0eabf65",
+        "version": "v0.2.3",
+        "patch": 3,
+        "date": "2026-05-25",
+        "subject": "somewhat working heat exchangerssss",
+        "items": ["Added temperature calculations for Heat Exchangers."]
+      },
+      {
+        "hash": "c3b15b7",
+        "version": "v0.2.4",
+        "patch": 4,
+        "date": "2026-05-25",
+        "subject": "tree flippin farm",
+        "items": [
+          "Improved recipe search for special recipe variants and added upstream and downstream highlighting."
+        ]
+      },
+      {
+        "hash": "08835de",
+        "version": "v0.2.5",
+        "patch": 5,
+        "date": "2026-05-26",
+        "subject": "fxies",
+        "items": ["Fixed data lookup and recipe selector issues."]
+      },
+      {
+        "hash": "39e29f6",
+        "version": "v0.2.6",
+        "patch": 6,
+        "date": "2026-05-26",
+        "subject": "yes",
+        "items": ["Added the flow calculation pipeline for connected recipes."]
+      },
+      {
+        "hash": "b1ede72",
+        "version": "v0.2.7",
+        "patch": 7,
+        "date": "2026-05-26",
+        "subject": "some \"fixes\"",
+        "items": ["Improved flow calculations for loops and wildcard ports."]
+      },
+      {
+        "hash": "37cd7f7",
+        "version": "v0.2.8",
+        "patch": 8,
+        "date": "2026-05-27",
+        "subject": "smol change",
+        "items": [
+          "Added Liquid Burner and Liquid Dump calculations, and fixed connection edge cases."
+        ]
+      },
+      {
+        "hash": "e2d07c5",
+        "version": "v0.2.9",
+        "patch": 9,
+        "date": "2026-05-27",
+        "subject": "fixes to solvers and utils apparently",
+        "items": ["Reorganized app modules and fixed graph construction issues."]
+      },
+      {
+        "hash": "f0a4c6a",
+        "version": "v0.2.10",
+        "patch": 10,
+        "date": "2026-05-27",
+        "subject": "icon immutability",
+        "items": ["Cached product icons to reduce repeat downloads."]
+      },
+      {
+        "hash": "85d6552",
+        "version": "v0.2.11",
+        "patch": 11,
+        "date": "2026-05-28",
+        "subject": "undo/redooo",
+        "items": ["Added undo and redo to the canvas."]
+      }
+    ]
+  },
+  {
+    "minor": 1,
+    "minorName": "Production graph basics",
+    "patches": [
+      {
+        "hash": "023adb7",
+        "version": "v0.1.0",
+        "patch": 0,
+        "date": "2026-05-21",
+        "subject": "some stuff, wildcard handles",
+        "items": ["Added wildcard ports for connecting compatible fluids or items."]
+      },
+      {
+        "hash": "c179211",
+        "version": "v0.1.1",
+        "patch": 1,
+        "date": "2026-05-22",
+        "subject": "some fixes, alloyer yah",
+        "items": ["Added recipe temperature badges and improved wildcard connections."]
+      },
+      {
+        "hash": "1464763",
+        "version": "v0.1.2",
+        "patch": 2,
+        "date": "2026-05-22",
+        "subject": "variable quantity and wildcard handle",
+        "items": ["Added variable-capacity ports and snap-to-grid alignment."]
+      },
+      {
+        "hash": "e6c83d0",
+        "version": "v0.1.3",
+        "patch": 3,
+        "date": "2026-05-23",
+        "subject": "fixes again",
+        "items": ["Added capacity warnings to the Node Editor."]
+      },
+      {
+        "hash": "747f041",
+        "version": "v0.1.4",
+        "patch": 4,
+        "date": "2026-05-24",
+        "subject": "boilerrrrrrrrrrrrr",
+        "items": [
+          "Added Boiler fuel and temperature controls, plus research requirements in Data Manager."
+        ]
+      },
+      {
+        "hash": "a81580a",
+        "version": "v0.1.5",
+        "patch": 5,
+        "date": "2026-05-24",
+        "subject": "iconssssssssss",
+        "items": ["Added product icons to recipes and stats."]
+      }
+    ]
+  },
+  {
+    "minor": 0,
+    "minorName": "Initial canvas",
+    "patches": [
+      {
+        "hash": "1e9f093",
+        "version": "v0.0.0",
+        "patch": 0,
+        "date": "2026-05-09",
+        "subject": "Initial commit",
+        "items": ["Created the repository and added the project license."]
+      },
+      {
+        "hash": "b1678c2",
+        "version": "v0.0.1",
+        "patch": 1,
+        "date": "2026-05-09",
+        "subject": "base calc and canvas",
+        "items": [
+          "Built the first canvas with recipe connections, game data, a flow solver, and browser autosave."
+        ]
+      },
+      {
+        "hash": "cdc5182",
+        "version": "v0.0.2",
+        "patch": 2,
+        "date": "2026-05-09",
+        "subject": "some fixes",
+        "items": ["Fixed early canvas and recipe selector issues."]
+      },
+      {
+        "hash": "730942b",
+        "version": "v0.0.3",
+        "patch": 3,
+        "date": "2026-05-11",
+        "subject": "fixes 2",
+        "items": ["Improved canvas panning, zooming, and node dragging."]
+      },
+      {
+        "hash": "a91d0e3",
+        "version": "v0.0.4",
+        "patch": 4,
+        "date": "2026-05-13",
+        "subject": "feat: implement recipe selector interface and flow solver architecture",
+        "items": ["Added recipe search, the startup screen, and the first flow solver pieces."]
+      },
+      {
+        "hash": "89251ff",
+        "version": "v0.0.5",
+        "patch": 5,
+        "date": "2026-05-15",
+        "subject": "saves manager, need to do some cleaning",
+        "items": ["Added Save Manager, save import and export, and PNG export."]
+      },
+      {
+        "hash": "4f6ecb6",
+        "version": "v0.0.6",
+        "patch": 6,
+        "date": "2026-05-15",
+        "subject": "Apply canvas panning fixes",
+        "items": ["Improved canvas navigation and PNG export on large graphs."]
+      },
+      {
+        "hash": "7c1cfe2",
+        "version": "v0.0.7",
+        "patch": 7,
+        "date": "2026-05-16",
+        "subject": "indicators for save overlay buttons",
+        "items": ["Added save progress indicators and unsaved-change markers."]
+      },
+      {
+        "hash": "4bd1631",
+        "version": "v0.0.8",
+        "patch": 8,
+        "date": "2026-05-17",
+        "subject": "panels",
+        "items": ["Added live Dashboard panels for graph stats and selected nodes."]
+      },
+      {
+        "hash": "324ef45",
+        "version": "v0.0.9",
+        "patch": 9,
+        "date": "2026-05-17",
+        "subject": "Product and Machine Editor",
+        "items": ["Added Data Manager for editing products and machines."]
+      },
+      {
+        "hash": "b7e40bc",
+        "version": "v0.0.10",
+        "patch": 10,
+        "date": "2026-05-19",
+        "subject": "research editor",
+        "items": ["Added research editing, unlock indicators, and live pollution settings."]
+      }
+    ]
+  }
+]
