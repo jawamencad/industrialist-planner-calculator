@@ -35,7 +35,9 @@ export function powerUp(demands: Demand[], taken: Taken, size: { width: number; 
   const order = USED.map((p) => catalog.get(p)!).filter((p) => p?.pole), ofType = (d: Demand) => order.filter((t) => (findPort(t, 'node_1') as { power_type: string }).power_type === d.type);
   // Machines that no pole here can serve, in one message for each voltage.
   const tooMuch = new Map<'MV' | 'HV', { most: Map<string, number>; parts: string[] }>();
-  let waiting = demands.filter((d) => {
+  // A machine that needs more MV than one line carries gets several lines, from different nodes. Confirmed by the user.
+  const lines = demands.flatMap((d) => { const most = d.type === 'MV' ? Math.max(0, ...ofType(d).map((t) => t.pole!.nodeCapacity)) : 0, n = most ? Math.ceil(d.amount / most - 1e-9) : 1; return n > 1 ? Array.from({ length: n }, () => ({ ...d, amount: d.amount / n })) : [d]; });
+  let waiting = lines.filter((d) => {
     if (ofType(d).some((t) => t.pole!.nodeCapacity >= d.amount)) return true;
     const e = tooMuch.get(d.type) ?? { most: new Map<string, number>(), parts: [] };
     e.most.set(d.name, Math.max(e.most.get(d.name) ?? 0, d.amount)); e.parts.push(d.at.part);

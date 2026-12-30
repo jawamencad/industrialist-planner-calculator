@@ -34,6 +34,8 @@ label { display: inline-flex; align-items: center; gap: 0.4rem; }
 .tools { display: flex; gap: 2px; }
 .saving { color: var(--muted); min-width: 5rem; }
 .saving.failed { color: var(--bad); }
+/* As large as a button. Green, as gold means a button that is switched on. */
+.visits { padding: 0.3rem 0.65rem; border: 1px solid color-mix(in srgb, var(--good) 55%, transparent); border-radius: 4px; background: color-mix(in srgb, var(--good) 14%, var(--bg)); color: var(--good); font-size: 11px; font-weight: 700; white-space: nowrap; cursor: default; user-select: none; }
 .statusbar { font-size: 11px; display: flex; justify-content: space-between; gap: 1rem; padding: 0.25rem 0.75rem; border-top: 1px solid var(--line); color: var(--muted); white-space: pre; overflow: hidden; }
 /* Fixed places, as the hidden calculator covers the same rows and would push the rest down. */
 .toolbar { grid-row: 1; }

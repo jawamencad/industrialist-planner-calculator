@@ -4,14 +4,18 @@ import type { LayoutSettings, PartDef, PlacedPart, Rotation } from '../engine/ty
 import { groupOf } from './score';
 import { shapesOf, softTouch, type Cluster, type NetEnd, type Netlist, type NetPlan } from './netlist';
 import { CAPACITY } from './router';
-import { divide, standDivided } from './valves';
+import { factors, joinRoots, splitEvenly, type Split } from './split';
+import { divide, standDivided, standFacing } from './valves';
 
 type Catalog = ReadonlyMap<string, PartDef>;
 /** A straight run of tiles that is meant for the network of one end. */
 export interface Lane { key: string; x: number; y: number; length: number; across: boolean }
 /** How a block of rows wants its pipes, seen from its top-left corner before it is turned. */
-export interface Rows { lanes: Lane[]; /** Pipes that need room on each side, clockwise from the top. */ sides: number[]; /** Ends whose pipe first runs straight across this many shared pipes. */ stems: ReadonlyMap<string, number> }
+export interface Rows { lanes: Lane[]; /** Pipes that need room on each side, clockwise from the top. */ sides: number[]; /** Ends whose pipe first runs straight across this many shared pipes. */ stems: ReadonlyMap<string, number>; /** Ends that are fed from the tile in front of another end of the same machine. */ hops?: ReadonlyMap<string, Hop>; /** Valve ends that lead straight to their machine: how many tiles. */ bridges?: ReadonlyMap<string, number> }
+export interface Hop { /** The end in front of which the pipe arrives. */ via: string; /** Whether that end has a pipe there too. */ dive: boolean }
 
+/** How shared pipes are divided: not at all, with junctions where that is even and valves elsewhere, or with valves only. */
+export type Even = false | 'junctions' | 'valves';
 /** From how many equal machines of a step on they stand in rows. */
 const FEW = 3;
 const NONE: ReadonlyMap<string, PlacedPart> = new Map();
@@ -42,7 +46,7 @@ export interface Turned { w: number; h: number; dx: number; dy: number; rotation
  * machine on a shared pipe gets a valve. Then it is null when there is nothing to divide. With `roomy`,
  * a tile stays free in front of the ends, so that quantum piping can use other ends.
  */
-export function standInRows(list: Netlist, catalog: Catalog, settings: LayoutSettings, even = false, roomy = false): Netlist | null {
+export function standInRows(list: Netlist, catalog: Catalog, settings: LayoutSettings, even: Even = false, roomy = false, swap = false): Netlist | null {
   const nets = shareNets(list), netOf = new Map(nets.flatMap((n, i) => n.ends.flatMap((e) => (e.ref ? [[e.key, i] as const] : [])))), used: ReadonlySet<string> = new Set(netOf.keys());
   const groups = new Map<string, Cluster[]>(), clusters: Cluster[] = [];
   for (const c of list.clusters) {
@@ -61,9 +65,56 @@ export function standInRows(list: Netlist, catalog: Catalog, settings: LayoutSet
   }
   // The pipes pass the machines in the order in which they stand.
   const sorted = [...groups.values()].map((g) => inOrder(g, catalog, netOf, used)), order = new Map([...sorted.flat(), ...clusters].flatMap((c) => c.parts).map((p, i) => [p.id, i]));
-  const names = new Set([...list.clusters.flatMap((c) => c.parts), ...list.kept.parts, ...list.poles].map((p) => p.id)), { nets: divided, valves } = divide(nets, order, catalog, names), placed = new Set<string>();
-  if (!valves.size) return null;
+  const names = new Set([...list.clusters.flatMap((c) => c.parts), ...list.kept.parts, ...list.poles].map((p) => p.id));
+  // Where the numbers allow it, junctions and 4-way pipes split evenly without any valve.
+  const spare = new Set<Cluster[]>(), gone = new Set<NetPlan>(), extra: NetPlan[] = [];
+  let count = 0;
+  const name = () => { while (names.has(`split${++count}`)); return `split${count}`; };
+  const shares = new Map<NetPlan, { g: Cluster[]; plan: (aisles?: number) => ReturnType<typeof splitEvenly> }[]>();
+  if (even === 'junctions') for (const g of sorted) {
+    const p = g[0]!.parts[0]!, def = catalog.get(p.partId)!, ins = def.ports.filter((q) => q.type === 'product' && q.direction === 'input' && used.has(`${p.id}|${q.id}`));
+    if (g.length < 2 || ins.length !== 1) continue;
+    const machines = g.map((c) => c.parts[0]!), all = [...new Set(machines.map((m) => netOf.get(`${m.id}|${ins[0]!.id}`)!))], net = nets[all[0]!]!;
+    if (all.length > 1 || net.ends.some((e) => e.way === 'in' && machines.some((m) => m.id === e.ref?.part))) continue;
+    const l = shares.get(net) ?? [], four = turns(p, def, used);
+    shares.set(net, l);
+    l.push({ g, plan: (aisles) => splitEvenly(machines, four, net, ins[0]!.id, catalog, (m, port) => netOf.get(`${m.id}|${port}`)!, name, aisles) });
+  }
+  for (const [net, l] of shares) {
+    const need = l.map(({ g }) => net.ends.reduce((s, e) => s + (e.way === 'out' && g.some((c) => c.parts[0]!.id === e.ref?.part) ? e.amount : 0), 0)), whole = net.ends.every((e) => e.way === 'in' || l.some(({ g }) => g.some((c) => c.parts[0]!.id === e.ref?.part)));
+    // Aisles that all need the same, also those of different machines, hang on one trunk that splits evenly.
+    let best: { cost: number; made: Split[] } | null = null;
+    if (whole) for (let first = 1; first <= l[0]!.g.length; first++) {
+      const counts = need.map((v) => (v / need[0]!) * first), sum = Math.round(counts.reduce((s, c) => s + c, 0));
+      if (counts.some((c) => Math.abs(c - Math.round(c)) > 1e-6 || c < 0.5) || !factors(sum)) continue;
+      const made = l.map(({ plan }, i) => plan(Math.round(counts[i]!)));
+      if (!made.every((m) => m !== null)) continue;
+      const cost = made.reduce((s, m) => s + m.cost, 0);
+      if (!best || cost < best.cost) best = { cost, made };
+    }
+    const place = best?.made[0]!.clusters[0]!.parts[0], trunk = place ? joinRoots(net, best!.made.flatMap((m) => m.roots), { x: place.x, y: place.y - 4 }, catalog, name) : null;
+    if (best && trunk) {
+      gone.add(net);
+      extra.push(...best.made.flatMap((m) => m.nets), ...trunk.nets); clusters.push(...best.made.flatMap((m) => m.clusters), ...trunk.clusters);
+      for (const { g } of l) spare.add(g);
+      continue;
+    }
+    // Otherwise each group splits evenly behind a valve of its own.
+    let rest = net;
+    for (const { g, plan } of l) {
+      const made = plan(1);
+      if (!made) continue;
+      const ids = new Set(g.map((c) => c.parts[0]!.id));
+      rest = { ...rest, ends: [...rest.ends.filter((e) => e.way === 'in' || !e.ref || !ids.has(e.ref.part)), ...made.roots] };
+      order.set(made.roots[0]!.ref!.part, order.get(g[0]!.parts[0]!.id)!);
+      extra.push(...made.nets); clusters.push(...made.clusters); spare.add(g);
+    }
+    if (rest !== net) nets[nets.indexOf(net)] = rest;
+  }
+  const { nets: divided, valves } = divide(nets.filter((n) => !gone.has(n)), order, catalog, names, swap), placed = new Set<string>();
+  if (!valves.size && !spare.size) return null;
   for (const g of sorted) {
+    if (spare.has(g)) continue;
     const own = g.some((c) => [...valves.keys()].some((k) => k.startsWith(`${c.parts[0]!.id}|`))), block = g.length < (own ? 2 : FEW) ? null : build(g, catalog, settings, netOf, used, own ? valves : NONE);
     if (!block) { clusters.push(...g); continue; }
     clusters.push(block);
@@ -72,7 +123,7 @@ export function standInRows(list: Netlist, catalog: Catalog, settings: LayoutSet
   // Valves of machines that do not stand in a row start next to their machine.
   const at = new Map(clusters.flatMap((c) => c.parts.map((p) => [p.id, p] as const)));
   for (const [key, v] of valves) if (!placed.has(v.id)) { const p = at.get(key.slice(0, key.lastIndexOf('|')))!; clusters.push({ parts: [{ ...v, x: p.x, y: p.y }], fixed: false }); }
-  return { ...list, clusters, nets: divided };
+  return { ...list, clusters, nets: [...divided, ...extra] };
 }
 
 /** Machines whose networks belong together stand next to each other. */
@@ -81,13 +132,16 @@ function inOrder(group: Cluster[], catalog: Catalog, netOf: ReadonlyMap<string, 
   return [...group].sort((c, d) => { const a = c.parts[0]!, b = d.parts[0]!; for (const q of ports) { const e = netAt(a, q) - netAt(b, q); if (e) return e; } return a.y - b.y || a.x - b.x || (a.id < b.id ? -1 : 1); });
 }
 
+/** The machine in its four turns, with the ends in use on each side. */
+export const turns = (first: PlacedPart, def: PartDef, used: ReadonlySet<string>): Turned[] => ([0, 1, 2, 3] as const).map((rotation): Turned => {
+  const s = partShape(def, rotation), xs = s.tiles.map((t) => t.x), ys = s.tiles.map((t) => t.y), dx = Math.min(...xs), dy = Math.min(...ys), at: Turned['at'] = [[], [], [], []];
+  for (const e of s.ends) if (used.has(`${first.id}|${e.port.id}`)) { const side = ['top', 'right', 'bottom', 'left'].indexOf(e.side); at[side]!.push({ port: e.port.id, pos: side % 2 ? e.tiles[0]!.y - dy : e.tiles[0]!.x - dx }); }
+  return { w: Math.max(...xs) + 1 - dx, h: Math.max(...ys) + 1 - dy, dx, dy, rotation, at };
+});
+
 function build(group: Cluster[], catalog: Catalog, settings: LayoutSettings, netOf: ReadonlyMap<string, number>, used: ReadonlySet<string>, valves: ReadonlyMap<string, PlacedPart> = NONE, roomy = false): Cluster | null {
   const first = group[0]!.parts[0]!, def = catalog.get(first.partId)!;
-  const turned = ([0, 1, 2, 3] as const).map((rotation): Turned => {
-    const s = partShape(def, rotation), xs = s.tiles.map((t) => t.x), ys = s.tiles.map((t) => t.y), dx = Math.min(...xs), dy = Math.min(...ys), at: Turned['at'] = [[], [], [], []];
-    for (const e of s.ends) if (used.has(`${first.id}|${e.port.id}`)) { const side = ['top', 'right', 'bottom', 'left'].indexOf(e.side); at[side]!.push({ port: e.port.id, pos: side % 2 ? e.tiles[0]!.y - dy : e.tiles[0]!.x - dx }); }
-    return { w: Math.max(...xs) + 1 - dx, h: Math.max(...ys) + 1 - dy, dx, dy, rotation, at };
-  });
+  const turned = turns(first, def, used);
   const netAt = (p: PlacedPart, port: string) => netOf.get(`${p.id}|${port}`)!, machines = inOrder(group, catalog, netOf, used).map((c) => c.parts[0]!);
   const n = machines.length, middle = { x: Math.round(machines.reduce((s, p) => s + p.x, 0) / n), y: Math.round(machines.reduce((s, p) => s + p.y, 0) / n) };
 
@@ -102,11 +156,14 @@ function build(group: Cluster[], catalog: Catalog, settings: LayoutSettings, net
     // Ends look down, or down and up. Those at the sides need a gap to the next machine.
     if (!t.at[2]!.length) continue;
     const both = t.at[0]!.length > 0, beside = t.at[1]!.length + t.at[3]!.length;
-    let pitch = t.w + (beside ? beside + 1 : 0);
+    let pitch = t.w + (beside ? beside + 1 : 0), least = t.w;
     if (settings.clipping && !beside) {
       const one = shapesOf({ parts: [{ ...first, x: 0, y: 0, rotation: t.rotation }], fixed: false }, used, catalog)[0]!;
       const open = (p: number) => softTouch(one, 0, 0, one, p, 0, true) && !one.tips.some((e) => e.x >= p) && !one.tips.some((e) => e.x + p < one.w);
       while (pitch > 1 && open(pitch - 1)) pitch--;
+      least = pitch;
+      // With Extreme, an end may lie under the next machine, as a pipe can reach it from the tile in front of another end.
+      if (settings.quantum === 'extreme') while (least > 1 && softTouch(one, 0, 0, one, least - 1, 0, true)) least--;
     }
     for (let rows = 1; rows <= n; rows++) {
       const per = Math.ceil(n / rows);
@@ -114,6 +171,8 @@ function build(group: Cluster[], catalog: Catalog, settings: LayoutSettings, net
       if (valves.size) {
         // Some machines are too narrow for their valves, so they stand a bit apart.
         for (const wider of [0, 1, 2, 3]) { const c = standDivided(machines, t, per, catalog, valves, netAt, wider); if (c) { add(c); break; } }
+        const facing = standFacing(machines, t, turned[(t.rotation + 2) % 4]!, def, per, catalog, valves, netAt, settings.quantum !== 'off', least);
+        for (const c of facing) add(c);
         continue;
       }
       // The shared pipes lie right in front of the machines where that works.
@@ -185,8 +244,8 @@ function stand(machines: PlacedPart[], down: Turned, up: Turned, both: boolean, 
 }
 
 /** The same lanes after the block was turned clockwise. `h` is its height before that. */
-export const turnRows = ({ lanes, sides, stems }: Rows, h: number): Rows => ({
-  stems,
+export const turnRows = ({ lanes, sides, ...rest }: Rows, h: number): Rows => ({
+  ...rest,
   sides: [sides[3]!, sides[0]!, sides[1]!, sides[2]!],
   lanes: lanes.map((l) => (l.across ? { ...l, x: h - 1 - l.y, y: l.x, across: false } : { ...l, x: h - l.y - l.length, y: l.x, across: true })),
 });

@@ -17,7 +17,7 @@ const HINT: Record<Tool, string> = {
   select: 'Click to select, drag to move. Shift + drag selects an area.',
   place: 'Click to place. R turns. Esc or right click stops.',
   pipe: 'Drag to draw. R bends the other way.',
-  connect: 'Click a pipe end, then the end it should connect to.',
+  connect: 'Drag from one node to another to connect them. Do it again to disconnect them. Drag an arrow to move its nearer end. Right click an arrow to remove it.',
   wire: 'Click a power node, then another. Click a pole anywhere.',
   lock: 'Drag over an area to lock it. Click a locked area to unlock it.',
 };

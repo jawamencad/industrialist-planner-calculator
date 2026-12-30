@@ -31,7 +31,7 @@ interface Placed { part: PlacedPart; def: PartDef }
 
 const number = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2 });
 /** Room for rounding differences in calculated flows. */
-const over = (amount: number, limit: number) => amount > limit * (1 + 1e-9);
+export const over = (amount: number, limit: number) => amount > limit * (1 + 1e-9);
 const tileKey = (p: Point) => `${p.x},${p.y}`;
 const typeName = (p: ProductPort) => (p.product_type === 'Item' ? 'item' : p.width >= 2 ? 'large fluid' : 'fluid');
 
@@ -79,7 +79,9 @@ class Checker {
         let pair = pairs.get(id);
         if (!pair) pairs.set(id, (pair = { a: a.id, b: b.id, shared: [], solid: [] }));
         pair.shared.push({ x, y });
-        if (a.core || b.core) pair.solid.push({ x, y });
+        // On a pipe, only the machine has to be soft.
+        const under = (p: string, m: string) => RULES.clipOverPipes.value && this.placed.get(p)!.def.kind === 'pipe' && this.placed.get(m)!.def.kind === 'machine';
+        if ((a.core && !under(a.id, b.id)) || (b.core && !under(b.id, a.id))) pair.solid.push({ x, y });
       }
     }
     for (const { a, b, shared, solid } of pairs.values()) {
@@ -91,7 +93,7 @@ class Checker {
       }
       const small = [da, db].find((d) => Math.max(d.size.x, d.size.y) < RULES.clipMinSize.value);
       if (solid.length) this.add('core-overlap', `${names} overlap too far. Only their soft edges may share tiles.`, [a, b], { tiles: solid });
-      else if (small) this.add('clip-too-small', `${small.name} is too small to clip into another structure.`, [a, b], { tiles: shared });
+      else if (small && !(RULES.clipOverPipes.value && ((da.kind === 'pipe' && db.kind === 'machine') || (db.kind === 'pipe' && da.kind === 'machine')))) this.add('clip-too-small', `${small.name} is too small to clip into another structure.`, [a, b], { tiles: shared });
     }
   }
 
@@ -237,7 +239,8 @@ class Checker {
       // What passes through goes in once and out once, so the larger side is the real load.
       const flow = Math.max(into, out);
       if (limit !== undefined && over(flow, limit)) {
-        this.add('too-much-flow', `${ref.def.name} would carry ${number(flow)}/s. Its limit is ${number(limit)}/s.`, [ref.part.id], { connection: connections[0]! });
+        const way = lane === 'straight' ? ' straight on' : lane === 'side' ? ' to the side' : '';
+        this.add('too-much-flow', `${ref.def.name} would carry ${number(flow)}/s${way}. Its limit${way && ' there'} is ${number(limit)}/s.`, [ref.part.id], { connection: connections[0]! });
       }
       if (products.size > 1) this.add('mixed-products', `${ref.def.name} would mix ${products.size} products in one lane.`, [ref.part.id], { connection: connections[0]! });
     }

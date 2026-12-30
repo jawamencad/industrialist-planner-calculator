@@ -3,7 +3,7 @@ import { edgeDistance, findPort, middleOf, partShape, placedEnds, placedNodes } 
 import { RULES } from '../engine/rules';
 import type { Connection, Layout, Outside, PartDef, PlacedPart, PortRef, ProductType, Rotation, Wire } from '../engine/types';
 import type { Demand } from './power';
-import { turnRows, type Lane, type Rows } from './rows';
+import { turnRows, type Hop, type Lane, type Rows } from './rows';
 
 type Catalog = ReadonlyMap<string, PartDef>;
 /** Pieces that only lead a pipe on. Converters, valves and passthroughs count as machines here. */
@@ -61,7 +61,7 @@ export function readLayout(layout: Layout, catalog: Catalog): Netlist {
     if (b) used.add(b);
     if (a && b) lanes.join(a, b);
     // Machines joined without a pipe may be taken apart, or joined in another way.
-    if (!a && !b) { if (c.from.part === c.to.part) direct.push(c); else pairs.push(c); }
+    if (!a && !b) pairs.push(c);
   }
   const solid = layout.parts.filter((p) => !isPiece(p, catalog) && !isPole(p.id));
   for (const w of layout.wires) if (!isPole(w.from.part) && !isPole(w.to.part)) devices.join(w.from.part, w.to.part);
@@ -177,9 +177,11 @@ export interface Shape {
   lanes: Lane[];
   /** How many tiles in front of an end its pipe runs straight on. */
   stems: ReadonlyMap<string, number>;
+  hops: ReadonlyMap<string, Hop>;
+  bridges: ReadonlyMap<string, number>;
 }
 
-const NONE: ReadonlyMap<string, number> = new Map();
+const NONE = new Map<string, never>();
 export function shapesOf(cluster: Cluster, used: ReadonlySet<string>, catalog: Catalog, swap: ReadonlyMap<string, string> = new Map()): Shape[] {
   const out: Shape[] = [], original = new Map([...swap].map(([key, port]) => [`${key.slice(0, key.lastIndexOf('|'))}|${port}`, key]));
   let { parts, rows } = cluster;
@@ -208,7 +210,7 @@ export function shapesOf(cluster: Cluster, used: ReadonlySet<string>, catalog: C
     const hard = (x: number, y: number) => grid[y * w + x]! > 1, row = (y: number) => Array.from({ length: w }, (_, x) => x).some((x) => hard(x, y)), column = (x: number) => Array.from({ length: h }, (_, y) => y).some((y) => hard(x, y));
     const depth = (test: (i: number) => boolean, size: number) => { let i = 0; while (i < size && !test(i)) i++; return i === size ? 0 : i; };
     const soft = [depth(row, h), depth((i) => column(w - 1 - i), w), depth((i) => row(h - 1 - i), h), depth(column, w)];
-    out.push({ parts: at, w, h, sides, soft, grid, tiny, ends, tips, swap, lanes: rows?.lanes ?? [], stems: rows?.stems ?? NONE });
+    out.push({ parts: at, w, h, sides, soft, grid, tiny, ends, tips, swap, lanes: rows?.lanes ?? [], stems: rows?.stems ?? NONE, hops: rows?.hops ?? NONE, bridges: rows?.bridges ?? NONE });
     rows &&= turnRows(rows, h);
     parts = rotateGroup(parts, catalog);
   }

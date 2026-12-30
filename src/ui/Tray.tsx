@@ -1,4 +1,4 @@
-import { Cable, ChevronDown, ChevronUp, CircleX, Hammer, Link, Link2, LockKeyhole, Maximize, MousePointer2, Redo, RotateCw, Route, Shrink, Trash2, Undo, Waypoints, Workflow, type LucideIcon } from 'lucide-react';
+import { Cable, ChevronDown, ChevronUp, CircleX, Hammer, Link, Link2, LockKeyhole, Maximize, MousePointer2, Redo, RotateCw, Route, Shrink, Spline, Trash2, Undo, Waypoints, Workflow, type LucideIcon } from 'lucide-react';
 import { useState } from 'react';
 import type { LayoutSettings } from '../engine/types';
 import { cancelGenerate, generateLayout, useGenerate } from '../state/generate';
@@ -6,7 +6,9 @@ import { stopOptimize, useOptimize } from '../state/optimize';
 import { usePlanner, type Tool } from '../state/store';
 import { Switch } from './Switch';
 
-const TOOLS: [Tool, string, string, LucideIcon][] = [['select', 'Select', 'V', MousePointer2], ['pipe', 'Draw pipe', 'P', Waypoints], ['connect', 'Connect', 'C', Link], ['wire', 'Wire', 'W', Cable], ['lock', 'Lock area', 'L', LockKeyhole]];
+const TOOLS: [Tool, string, string, LucideIcon][] = [['select', 'Select', 'V', MousePointer2], ['pipe', 'Draw pipe', 'P', Waypoints], ['connect', 'Pipe', 'C', Spline], ['wire', 'Wire', 'W', Cable], ['lock', 'Lock area', 'L', LockKeyhole]];
+
+const TITLES: Partial<Record<Tool, string>> = { pipe: 'Places new pipe pieces', connect: 'Connects pipes with arrows, moves arrows and removes them', wire: 'Connects power nodes' };
 
 interface ButtonProps { label: string; title: string; Icon: LucideIcon; on?: boolean; disabled?: boolean; end?: boolean; onClick: () => void }
 const Button = ({ label, title, Icon, on, disabled, end, onClick }: ButtonProps) => (
@@ -27,7 +29,7 @@ export function Tray() {
           : <Button label="Generate" title="Builds a layout for everything in the calculator. It replaces the current one" Icon={Workflow} onClick={generateLayout} />}
         <Button label="Optimize" title="Makes the layout smaller or tidier" Icon={Shrink} on={optimizing} onClick={() => { if (optimizing) stopOptimize(); useOptimize.setState({ open: !optimizing }); usePlanner.setState({ guide: false }); }} />
         <Button label="Build guide" title="Lists what to place and connect, step by step" Icon={Hammer} on={s.guide} end onClick={() => { if (optimizing) stopOptimize(); useOptimize.setState({ open: false }); usePlanner.setState({ guide: !s.guide }); }} />
-        {TOOLS.map(([id, label, key, Icon]) => <Button key={id} label={label} title={`${label} (${key})`} Icon={Icon} on={s.tool === id} onClick={() => s.setTool(id)} />)}
+        {TOOLS.map(([id, label, key, Icon]) => <Button key={id} label={label} title={`${TITLES[id] ?? label} (${key})`} Icon={Icon} on={s.tool === id} onClick={() => s.setTool(id)} />)}
         <Button label="Undo" title="Undo (Ctrl+Z)" Icon={Undo} disabled={!s.past.length} onClick={s.undo} />
         <Button label="Redo" title="Redo (Ctrl+Y)" Icon={Redo} disabled={!s.future.length} onClick={s.redo} />
         <Button label="Show all" title="Shows the whole layout" Icon={Maximize} disabled={!parts.length} end onClick={() => s.zoomTo()} />

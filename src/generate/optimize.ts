@@ -1,14 +1,16 @@
 import { analyse } from '../engine/checker';
-import { boundsOf } from '../engine/edit';
+import { boundsOf, swapOutputs, swappable } from '../engine/edit';
 import { distance, middleOf, placedEnds } from '../engine/geometry';
 import { RULES } from '../engine/rules';
 import { dock } from './dock';
 import type { Connection, Layout, LayoutSettings, Outside, PartDef, PlacedPart, Wire } from '../engine/types';
 import { frontOf } from './generate';
 import { farmSpacing } from './farm';
-import { standInRows } from './rows';
-import { removeValves } from './valves';
-import { centreOf, readLayout, shapesOf, softTouch, type NetEnd, type Netlist, type Shape } from './netlist';
+import { standInRows, type Even } from './rows';
+import { useJunctions } from './halves';
+import { joinSelf } from './self';
+import { isEven, removeValves } from './valves';
+import { centreOf, readLayout, refKey, shapesOf, softTouch, type NetEnd, type Netlist, type Shape } from './netlist';
 import { buildPipes, tilesOf } from './pipes';
 import { powerUp, type Demand } from './power';
 import { CAPACITY, DX, DY, Router, type Choice, type Dir, type Net } from './router';
@@ -63,6 +65,8 @@ class Problem {
   /** Whether it has rows of machines, which share their pipes. */
   readonly rows: boolean;
   private readonly inUse: ReadonlySet<string>;
+  /** Connections from a machine to itself. */
+  private readonly loops: Connection[];
   /** Other places where a pipe can meet each end, for each cluster and turn. Only when the problem counts on quantum piping. */
   readonly alts: Map<string, { x: number; y: number }[]>[][] | null;
   /** The network of each end that takes something in. */
@@ -81,13 +85,16 @@ class Problem {
     this.clipping = toggles.clipping;
     this.rows = list.clusters.some((c) => c.rows);
     this.names = new Set([...list.kept.parts, ...list.kept.connections, ...list.kept.wires, ...list.kept.outside, ...list.poles, ...list.clusters.flatMap((c) => c.parts), ...list.nets.flatMap((n) => n.ends.filter((e) => !e.ref).map((e) => ({ id: e.key })))].map((x) => x.id));
+    // An end that a machine connects to itself has no pipe, so the pipe of another end may stand there. From the user's screenshot.
     const used = (this.inUse = new Set(list.nets.flatMap((n) => n.ends.flatMap((e) => (e.ref ? [e.key] : [])))));
+    this.loops = list.kept.connections.filter((c) => c.from.part === c.to.part);
+    const busyEnds = new Set([...used, ...this.loops.flatMap((c) => [refKey(c.from), refKey(c.to)])]);
     this.takes = new Map(list.nets.flatMap((n, i) => n.ends.flatMap((e) => (e.ref && e.way === 'out' ? [[e.key, i] as const] : []))));
     this.shapes = list.clusters.map((c) => {
       const plain = [c, ...(c.others ?? [])].flatMap((x) => shapesOf(x, used, catalog, x.swap)), one = c.parts[0]!, def = catalog.get(one.partId)!;
       if (!this.clipping || c.fixed || c.parts.length > 1) return plain;
       // With clipping, equal inputs can swap, so that those of two machines meet on one tile.
-      const swaps = (def.twins ?? []).flatMap((l) => { const busy = l.filter((p) => used.has(`${one.id}|${p}`)); return busy.length === 1 && this.takes.has(`${one.id}|${busy[0]}`) ? l.filter((p) => p !== busy[0]).map((p) => new Map([[`${one.id}|${busy[0]}`, p]])) : []; });
+      const swaps = (def.twins ?? []).flatMap((l) => { const busy = l.filter((p) => busyEnds.has(`${one.id}|${p}`)); return busy.length === 1 && this.takes.has(`${one.id}|${busy[0]}`) ? l.filter((p) => p !== busy[0]).map((p) => new Map([[`${one.id}|${busy[0]}`, p]])) : []; });
       return [...plain, ...swaps.flatMap((s) => shapesOf(c, used, catalog, s))];
     });
     this.fixed = list.clusters.map((c) => c.fixed);
@@ -141,7 +148,7 @@ class Problem {
   }
 
   /**
-   * With quantum piping, a pipe may meet a machine at any end that nobody else uses. What comes out
+   * With quantum piping, a pipe may meet a machine at any end where no other pipe stands. What comes out
    * of a machine has to be collected near its own end. Returns all places for one end, its own first.
    */
   private choices(part: PlacedPart, port: string, width: 1 | 2, out: boolean, free: (x: number, y: number) => boolean, covered: (tiles: { x: number; y: number }[]) => boolean): Choice[] {
@@ -193,12 +200,16 @@ class Problem {
     const cover = new Map<string, number>();
     if (this.clipping) for (const p of machines) for (const t of tilesOf(p, catalog.get(p.partId)!)) { const k = `${t.x},${t.y}`; cover.set(k, (cover.get(k) ?? 0) + 1); }
     const covered = (tiles: { x: number; y: number }[]) => this.clipping && tiles.some((t) => cover.get(`${t.x},${t.y}`)! > 1);
+    // Hidden ends need Extreme quantum piping.
+    if (this.clipping && quantum !== 'extreme') for (const c of this.loops) { const p = byId.get(c.from.part); if (p && placedEnds(p, catalog.get(p.partId)!).some((e) => (e.port.id === c.from.port || e.port.id === c.to.port) && covered(e.tiles))) return null; }
     const stems = new Map(placing.flatMap((s, i) => [...this.shapes[i]![s.turn]!.stems]));
+    const hops = new Map(placing.flatMap((s, i) => [...this.shapes[i]![s.turn]!.hops])), bridges = new Map(placing.flatMap((s, i) => [...this.shapes[i]![s.turn]!.bridges]));
     const nets: Net[] = [];
     for (const n of list.nets) {
+      const span = n.ends.reduce((s, e) => s || (bridges.get(e.key) ?? 0), 0);
       const net: Net = { id: nets.length + 1, width: n.width, type: n.type, product: n.product, terminals: new Map(), edges: [] };
       const at = new Map<string, number>(), ends: NetEnd[] = [];
-      if (!this.clipping || n.width > 1) ends.push(...n.ends);
+      if (!this.clipping || n.width > 1 || span) ends.push(...n.ends);
       else {
         const here = new Map<string, NetEnd>();
         for (const e of n.ends) {
@@ -211,7 +222,8 @@ class Problem {
       }
       for (const e of ends) {
         if (!e.ref) { net.terminals.set(e.key, { key: e.key, side: (e.way === 'in' ? 3 : 1) as Dir, way: e.way, name: e.name }); at.set(e.key, 1e9); continue; }
-        const part = byId.get(e.ref.part)!, port = portOf(e), ref = { part: e.ref.part, port }, twins = together.get(e.key)?.length ?? 1, f = frontOf(part, catalog.get(part.partId)!, port), stem = stems.get(e.key) ?? 0, block = { x: f.block.x - ox - DX[f.side]! * stem, y: f.block.y - oy - DY[f.side]! * stem };
+        const part = byId.get(e.ref.part)!, port = portOf(e), ref = { part: e.ref.part, port }, twins = together.get(e.key)?.length ?? 1, hop = hops.get(e.key), f = frontOf(part, catalog.get(part.partId)!, hop?.via ?? port), stem = stems.get(e.key) ?? 0, block = { x: f.block.x - ox - DX[f.side]! * stem, y: f.block.y - oy - DY[f.side]! * stem };
+        if (span) { net.terminals.set(e.key, { key: e.key, block, side: f.side, ref, way: e.way, name: e.name }); continue; }
         // Ends in rows that lead straight to their shared pipe stay where they are.
         if (anyEnd && twins === 1 && !stems.has(e.key)) {
           const choices = this.choices(part, port, n.width, e.way === 'in', (x, y) => router.isFree(x - ox, y - oy), covered).map((c) => ({ ...c, block: { x: c.block.x - ox, y: c.block.y - oy } }));
@@ -222,10 +234,17 @@ class Problem {
           // An end under another machine can only be reached with the free camera.
           const tiles = placedEnds(part, catalog.get(part.partId)!).find((x) => x.port.id === port)!.tiles;
           if (twins > 1 ? cover.get(`${tiles[0]!.x},${tiles[0]!.y}`)! > twins : quantum !== 'extreme' && covered(tiles)) return null;
-          net.terminals.set(e.key, { key: e.key, block, side: f.side, ref, way: e.way, name: e.name, ...(stem ? { stem } : {}) });
+          net.terminals.set(e.key, { key: e.key, block, side: f.side, ref, way: e.way, name: e.name, ...(stem ? { stem } : {}), ...(hop?.dive ? { dive: true } : {}) });
           if (!router.stem(net, net.terminals.get(e.key)!)) return null;
         }
         at.set(e.key, block.y * 1000 + block.x);
+      }
+      if (span) {
+        const from = ends.find((e) => e.way === 'in')!, to = ends.find((e) => e.way === 'out')!;
+        net.edges.push({ from: from.key, to: to.key, amount: from.amount });
+        nets.push(net);
+        if (!router.bridge(net, net.terminals.get(from.key)!, net.terminals.get(to.key)!, span, !!hops.get(to.key)?.dive)) return null;
+        continue;
       }
       const sorted = (way: 'in' | 'out') => ends.filter((e) => e.way === way).sort((a, b) => at.get(a.key)! - at.get(b.key)! || (a.key < b.key ? -1 : 1));
       const from = sorted('in'), to = sorted('out');
@@ -269,10 +288,14 @@ class Problem {
     const wired = new Set([...list.kept.wires, ...power.wires].flatMap((w) => [w.from.part, w.to.part])), idle = new Set(poles.filter((p) => !wired.has(p.id)).map((p) => p.id));
     const turned = new Map([...swapped].map(([key, port]) => { const k = key.lastIndexOf('|'); return [key.slice(0, k), { from: key.slice(k + 1), to: port }] as const; }));
     const named = machines.filter((p) => !idle.has(p.id)).map((p) => { const t = turned.get(p.id); return t ? { ...p, unused: [...(p.unused ?? []).filter((u) => u !== t.to), t.from] } : p; });
-    const layout: Layout = {
+    const full: Layout = {
       ...this.layout, parts: [...named, ...still, ...pipes.parts.map(back), ...power.parts.map(back)], connections: [...list.kept.connections, ...connections],
       wires: [...list.kept.wires, ...power.wires] satisfies Wire[], ...(this.layout.outside || outside.length ? { outside } : {}),
     };
+    // The bypass of an item valve carries twice as much, so it gets the rest where that is too much for the output.
+    const eased = full.settings.quantum === 'off' ? full : swapOutputs(full, new Set(swappable(full, catalog).filter(isEven)));
+    // A valve that only halves does nothing that a junction does not do.
+    const { layout } = useJunctions(eased, catalog, id, (p) => isEven(p.id));
     return { layout, score: scoreOf(layout, catalog, this.together), placing, margin, p: this };
   }
 }
@@ -467,7 +490,7 @@ function squeezed(p: Problem, at: Placing, across: boolean, line: number, by: nu
 
 export type Effort = 'quick' | 'normal' | 'thorough';
 /** `worker` counts the searches that run side by side. Each takes another way. */
-export interface Options { together?: Together; effort?: Effort; worker?: number; /** Whether valves divide what machines share evenly. */ even?: boolean }
+export interface Options { together?: Together; effort?: Effort; worker?: number; /** Whether what machines share is divided evenly, and how. */ even?: Even }
 
 /**
  * Improves a layout step by step and reports each better one. The result keeps every connection, breaks
@@ -479,6 +502,8 @@ export function* optimize(layout: Layout, catalog: Catalog, goal: Goal, seed = 1
   const original = readLayout(layout, catalog), read = removeValves(original), OFF: LayoutSettings = { quantum: 'off', clipping: false };
   // Large poles need so much room that they are arranged together with the machines.
   const list: Netlist = { ...read, clusters: [...read.clusters, ...layout.parts.filter((p) => (p.partId === 'pole_hv' || p.partId === 'pole_hmvt') && !read.poles.includes(p)).map((p) => ({ parts: [p], fixed: false }))] };
+  /** With quantum piping, machines that feed themselves need no pipe for that. */
+  const listFor = (toggles: LayoutSettings) => joinSelf(list, catalog, toggles);
   let n = 0, large = false, huge = false, ease = 1, effort = 0;
   const count = (l: Layout) => { const { problems } = analyse(l, catalog); return { errors: problems.filter((x) => x.severity === 'error').length, warnings: problems.length }; };
   const start = count(layout);
@@ -493,6 +518,8 @@ export function* optimize(layout: Layout, catalog: Catalog, goal: Goal, seed = 1
     effort = Math.max(3000, Math.min(6000, Math.round(600_000 / n)));
   };
   sizeFor(list);
+  /** How long to try to fit the pipes of a small change. In large designs, one that does not fit soon hardly ever does. */
+  const calm = (patience: number) => (list.clusters.length > 60 ? 0.03 : patience);
   let { errors } = start;
   const valved = read !== original;
   let best: Best = { layout, score: scoreOf(layout, catalog, together), errors: start.errors }, done = 0;
@@ -528,7 +555,7 @@ export function* optimize(layout: Layout, catalog: Catalog, goal: Goal, seed = 1
         for (const [i, original] of lines.entries()) {
           let line = original;
           for (let tries = 0; tries < 8; tries++) {
-            const next = squeezed(p, at.placing, across, line, by), t = next && p.build(next, at.margin, 0.3);
+            const next = squeezed(p, at.placing, across, line, by), t = next && p.build(next, at.margin, calm(0.3));
             if (!t || !isBetter(t.score, at.score, goal)) break;
             at = t; gained = true; line -= by;
             if (offer(t)) yield report(text, true);
@@ -539,7 +566,7 @@ export function* optimize(layout: Layout, catalog: Catalog, goal: Goal, seed = 1
         }
         part++;
       }
-      for (const margin of [0, 1, 2]) { if (margin >= at.margin) break; const t = p.build(at.placing, margin, 0.3); if (t && isBetter(t.score, at.score, goal)) { at = t; gained = true; if (offer(t)) yield report(text, true); break; } }
+      for (const margin of [0, 1, 2]) { if (margin >= at.margin) break; const t = p.build(at.placing, margin, calm(0.3)); if (t && isBetter(t.score, at.score, goal)) { at = t; gained = true; if (offer(t)) yield report(text, true); break; } }
       if (!gained) break;
     }
     done = first + share;
@@ -589,7 +616,7 @@ export function* optimize(layout: Layout, catalog: Catalog, goal: Goal, seed = 1
       }
       if (k % 8 === 7) { done = first + (share * k) / tries; yield report(text, false); }
       if (collides(p, next)) continue;
-      const t = p.build(next, at.margin, 0.2);
+      const t = p.build(next, at.margin, calm(0.2));
       if (!t) continue;
       const v = value(t), heat = 0.015 * now * (1 - k / tries) ** 2 + 1e-9;
       if (v > now && dice() >= Math.exp((now - v) / heat)) continue;
@@ -615,6 +642,7 @@ export function* optimize(layout: Layout, catalog: Catalog, goal: Goal, seed = 1
 
   /** One whole search with these toggles, which takes `part` of the time. */
   function* search(toggles: LayoutSettings, dice: () => number, part: number, blocks: Netlist[] = [], roomy: Netlist | null = null): Generator<Progress, void> {
+    const list = listFor(toggles);
     sizeFor(blocks[0] ?? list, blocks.length > 0);
     const first = done, at = (share: number) => first + part * share, quantum = toggles.quantum !== 'off', base = new Problem(layout, list, catalog, goal, toggles, together);
     // The same with machines joined end to end where they feed each other, in small and larger groups.
@@ -679,7 +707,7 @@ export function* optimize(layout: Layout, catalog: Catalog, goal: Goal, seed = 1
   // For large designs the plain one comes first, as it soon gives a good result.
   if (large && worker % 2 === 0) runs.reverse();
   if (even) {
-    const ways = runs.flatMap(([toggles, by]) => { const l = standInRows(list, catalog, toggles, true); return l ? [{ toggles, by, l }] : []; });
+    const ways = runs.flatMap(([toggles, by]) => { const l = standInRows(listFor(toggles), catalog, toggles, even, false, layout.settings.quantum !== 'off'); return l ? [{ toggles, by, l }] : []; });
     if (ways.length) {
       other = !valved;
       for (const { toggles, by, l } of ways) yield* search(toggles, random((seed * 64 + worker) * by + 2), 1 / ways.length, [l]);
@@ -691,15 +719,17 @@ export function* optimize(layout: Layout, catalog: Catalog, goal: Goal, seed = 1
   other = valved;
   // Whole rows come first. They give the tidiest result, and there is much less to move.
   const orderly = goal === 'balance' || goal === 'tidy', machines = list.clusters.length;
-  const blocks = runs.flatMap(([toggles, by]) => { const l = standInRows(list, catalog, toggles); return l ? [{ toggles, by, l }] : []; }), was = best;
+  const blocks = runs.flatMap(([toggles, by]) => { const l = standInRows(listFor(toggles), catalog, toggles); return l ? [{ toggles, by, l }] : []; }), was = best;
   // In very large designs, machines that are joined to each other save more than rows do, so only every second search begins with rows.
-  if (machines <= 250 || worker % 2 === 1) {
-    const settled = orderly && machines > 60 && machines <= 250;
-    for (const { toggles, by, l } of blocks) yield* search(toggles, random((seed * 64 + worker) * by + 1), (settled ? 0.98 : 0.4) / blocks.length, [l], toggles.quantum === 'off' ? null : standInRows(list, catalog, toggles, false, true));
-    if (best !== was && orderly) {
-      // Single machines only break up the rows again when that gains a lot.
+  // Below that, the first search does, and without a goal of tidy pipes every second one goes straight to single machines.
+  if (machines <= 60 || (machines <= 250 ? orderly || worker % 2 === 0 : worker % 2 === 1)) {
+    // In large designs, each search works on rows or on single machines. Both after each other would take several times as long.
+    const settled = machines > 60 && (orderly ? machines <= 250 : worker % 2 === (machines > 250 ? 1 : 0));
+    for (const { toggles, by, l } of blocks) yield* search(toggles, random((seed * 64 + worker) * by + 1), (settled ? 0.98 : 0.4) / blocks.length, [l], toggles.quantum === 'off' ? null : standInRows(listFor(toggles), catalog, toggles, false, true));
+    if (best !== was) {
       if (settled) { done = 1; yield report('Finished', false); return; }
-      if (together !== 'off') bar = 0.9;
+      // Single machines only break up the rows again when that gains a lot.
+      if (orderly && together !== 'off') bar = 0.9;
     }
   }
   for (const [i, [toggles, by]] of runs.entries()) yield* search(toggles, random((seed * 64 + worker) * by), (1 - done) / (runs.length - i));

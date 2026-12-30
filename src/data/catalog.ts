@@ -1,5 +1,5 @@
 import type { DataStatus, PartDef, Point, Port, Rect } from '../engine/types';
-import { CONFIRMED, FARM, SOFT_EDGES, SPACING } from './confirmed';
+import { CONFIRMED, FARM, PORTS, SOFT_EDGES, SPACING } from './confirmed';
 import solidCores from './generated/solid-cores.json';
 import type { PartEdits } from './designs';
 import { PARTS } from './parts';
@@ -90,7 +90,7 @@ export function buildCatalog(data: GameData): Catalog {
   for (const m of data.machines) {
     const known = CONFIRMED[m.id], twins = twinsOf(m, data.recipes);
     catalog.set(m.id, {
-      id: m.id, name: m.name, kind: 'machine', tier: m.tier, cost: m.cost === 'infinity' ? Infinity : m.cost, size: m.size, ports: m.ports,
+      id: m.id, name: m.name, kind: 'machine', tier: m.tier, cost: m.cost === 'infinity' ? Infinity : m.cost, size: m.size, ports: PORTS[m.id] ? m.ports.map((p) => ({ ...p, ...PORTS[m.id]![p.id] })) : m.ports,
       category: m.category, dataStatus: known?.status ?? m.dataStatus, solidCore: coreOf(m.id, m.size),
       ...(twins.length ? { twins } : {}), ...FARM[m.id],
       ...(m.unconfirmed && !known?.status ? { unconfirmed: m.unconfirmed } : {}),

@@ -2,14 +2,15 @@ import { Application, BitmapText, Container, Graphics } from 'pixi.js';
 import type { Catalog } from '../data/catalog';
 import { expectedAt } from '../data/expected';
 import { checkLayout, type Analysis } from '../engine/checker';
-import { addClip, connectTouching, endPoint, orient, partBox, pipeAt, pipeRun, sameRef, TileIndex, wireNodes, type Box, type Clip } from '../engine/edit';
+import { addClip, endPoint, partBox, pipeAt, pipeRun, sameRef, TileIndex, wireNodes, type Box, type Clip } from '../engine/edit';
 import { endsTouch, placedEnds, placedNodes, rotatedSize } from '../engine/geometry';
 import { rate as exactly, splitting } from '../engine/guide';
+import { joinNodes, moveArrow, nodesOf, sameArrows, type Piped, type PipeNode } from '../engine/piping';
 import { traceLayout, type Flow, type Trace } from '../engine/trace';
 import type { Area, Connection, Layout, PartDef, PlacedPart, Point, PortRef, ProductPort } from '../engine/types';
 import { usePlanner, type Tip, type TipRow } from '../state/store';
 import { rate } from '../ui/labels';
-import { COLORS, laneLines, nodeSize, PIPE_COLORS, pipeNode, NODE_COLORS, partGraphics, U, takeTheme, labelOf } from './draw';
+import { drawNodes, COLORS, isValve, laneLines, nodeSize, PIPE_COLORS, pipeNode, NODE_COLORS, partGraphics, U, takeTheme, labelOf } from './draw';
 import { useLayers } from '../state/layers';
 import { THEME_EVENT } from '../ui/theme';
 
@@ -26,9 +27,20 @@ type Gesture =
   | { kind: 'pan'; from: Point; camera: Point; click: boolean; button: number }
   | { kind: 'move'; from: Point; id: string; moved: boolean; ids: ReadonlySet<string>; offset: Point }
   | { kind: 'box'; from: Point; to: Point; lock?: boolean }
-  | { kind: 'pipe'; from: Point; to: Point };
+  | { kind: 'pipe'; from: Point; to: Point }
+  /** Leads a new arrow from a node, or one end of an arrow to another node. */
+  | { kind: 'arrow'; from: Spot; start: Point; move?: { id: string; which: 'from' | 'to' } };
+interface Spot { node: PipeNode; at: Point }
+
+/** Pixels for each tile from which on arrows and nodes can be read, so nothing may cover them. */
+const CLOSE = 30;
+/** How thick arrows are drawn. Up close they keep their width on screen, so that they do not cover each other. In steps, as each one draws them again. */
+const thinness = (zoom: number) => Math.min(1, 1.2 ** -Math.round(Math.log(zoom / 26) / Math.log(1.2)));
 
 const areaOf = (a: Point, b: Point): Area => { const x = Math.floor(Math.min(a.x, b.x)), y = Math.floor(Math.min(a.y, b.y)); return { x, y, width: Math.floor(Math.max(a.x, b.x)) - x + 1, height: Math.floor(Math.max(a.y, b.y)) - y + 1 }; };
+
+/** Where the view was when the grid was last closed, for which design, and after which jump to a place. */
+let left: { camera: { x: number; y: number; zoom: number }; design: string; focus: number } | null = null;
 
 /** The grid: drawing, mouse and keyboard. Everything it changes goes through the store. */
 export class Scene {
@@ -43,6 +55,8 @@ export class Scene {
   private readonly marks = new Graphics();
   /** The pipeline under the pointer, and the names at the ends of the machine under it. */
   private readonly glow = new Graphics();
+  /** The same, but behind the arrows, for a close view. */
+  private readonly under = new Graphics();
   private readonly names = new Container();
   private lit: { key: string; flow: Flow | null; machine: string | null } = { key: '', flow: null, machine: null };
   private named = '';
@@ -58,9 +72,15 @@ export class Scene {
   private pointer: Point | null = null;
   private gesture: Gesture | null = null;
   private pending: { ref: PortRef; at: Point } | null = null;
+  /** The node that an arrow starts from, after a first click on it. */
+  private begun: Spot | null = null;
   private frame = 0;
   private dead = false;
+  /** Whether the camera has been set, so that it is worth keeping. */
+  private placed = false;
   private stale = { parts: true, links: true };
+  /** How thick the arrows were drawn. */
+  private thin = 1;
 
   constructor(private readonly host: HTMLElement) {}
 
@@ -71,7 +91,7 @@ export class Scene {
     this.app.ticker.stop();
     this.app.canvas.setAttribute('aria-label', 'Layout grid');
     this.host.appendChild(this.app.canvas);
-    this.world.addChild(this.grid, this.parts, this.glows, this.flows, this.links, this.marks, this.glow, this.outside, this.names, this.ghost, this.top);
+    this.world.addChild(this.grid, this.parts, this.under, this.glows, this.flows, this.links, this.marks, this.glow, this.outside, this.names, this.ghost, this.top);
     this.app.stage.addChild(this.world);
     const listen = <K extends keyof WindowEventMap>(t: Window | HTMLElement, type: K, f: (e: WindowEventMap[K]) => void, o?: AddEventListenerOptions) => {
       t.addEventListener(type, f as EventListener, o);
@@ -95,20 +115,26 @@ export class Scene {
     this.off.push(() => size.disconnect());
     this.off.push(usePlanner.subscribe((s, old) => {
       if (s.design.layout !== old.design.layout || s.catalog !== old.catalog) { this.stale.parts = true; this.stale.links = true; }
-      if (s.analysis !== old.analysis || s.selection !== old.selection) this.stale.links = true;
+      if (s.analysis !== old.analysis || s.selection !== old.selection || s.building !== old.building) this.stale.links = true;
       // What was lit may be gone or changed.
       if (s.design.layout !== old.design.layout || s.tool !== old.tool) this.look(null);
-      if (s.tool !== old.tool || s.design.id !== old.design.id) this.pending = null;
+      if (s.tool !== old.tool || s.design.id !== old.design.id) { this.pending = null; this.begun = null; this.stale.links = true; }
+      if (s.design.layout !== old.design.layout) this.begun = null;
       if (s.focus && s.focus.n !== old.focus?.n) this.zoomTo(s.focus.box);
       if (s.hover === old.hover && s.tip === old.tip) this.redraw();
     }));
     const { focus } = usePlanner.getState();
-    if (focus) this.zoomTo(focus.box);
+    // Back from the calculator, the view is where it was, unless something else has to be in view now.
+    if (left && left.design === usePlanner.getState().design.id && left.focus === (focus?.n ?? 0)) this.camera = left.camera;
+    else if (focus) this.zoomTo(focus.box);
+    this.placed = true;
     this.redraw();
   }
 
   destroy() {
     this.dead = true;
+    const { design, focus } = usePlanner.getState();
+    if (this.placed) left = { camera: this.camera, design: design.id, focus: focus?.n ?? 0 };
     cancelAnimationFrame(this.frame);
     this.off.forEach((f) => f());
     if (this.app.renderer) this.app.destroy(true, { children: true });
@@ -180,6 +206,16 @@ export class Scene {
       if (style !== s.pipeStyle) usePlanner.setState({ pipeStyle: style });
       this.gesture = { kind: 'pipe', from: tile, to: tile };
     }
+    else if (s.tool === 'connect') {
+      const spot = this.spotAt(p), arrow = spot ? null : this.arrowAt(p);
+      if (spot) this.gesture = { kind: 'arrow', from: spot, start: p };
+      else if (arrow) {
+        // The nearer end of the arrow comes along, the other one stays.
+        const which = Math.hypot(p.x - arrow.from.x, p.y - arrow.from.y) < Math.hypot(p.x - arrow.to.x, p.y - arrow.to.y) ? 'from' : 'to';
+        this.gesture = { kind: 'arrow', from: { node: { part: '', ports: [] }, at: which === 'from' ? arrow.to : arrow.from }, start: p, move: { id: arrow.c.id, which } };
+      } else { pan(true); return; }
+      this.look(null);
+    }
     else if (s.tool === 'lock') this.gesture = { kind: 'box', from: p, to: p, lock: true };
     else if (s.tool !== 'select') pan(true);
     else if (e.shiftKey && !this.hit(p)) this.gesture = { kind: 'box', from: p, to: p };
@@ -217,7 +253,15 @@ export class Scene {
     const g = this.gesture, s = usePlanner.getState(), p = this.toWorld(e);
     this.gesture = null;
     if (!g) return;
-    if (g.kind === 'pan') { if (g.click) this.click(p, g.button, e); }
+    if (g.kind === 'arrow') {
+      const target = this.spotAt(p), still = Math.hypot(p.x - g.start.x, p.y - g.start.y) < 0.15;
+      if (g.move) { if (still) s.select([g.move.id]); else if (target) this.pipe(moveArrow(s.design.layout, s.catalog, g.move.id, g.move.which, target.node)); }
+      else if (!still) { this.begun = null; if (target) this.pipe(joinNodes(s.design.layout, s.catalog, g.from.node, target.node)); }
+      // Two clicks do the same as dragging.
+      else if (!this.begun) this.begun = g.from;
+      else { const first = this.begun; this.begun = null; if (first.node.part !== g.from.node.part || first.node.ports[0] !== g.from.node.ports[0]) { this.pipe(joinNodes(s.design.layout, s.catalog, first.node, g.from.node)); if (e.ctrlKey || e.metaKey) this.begun = g.from; } }
+    }
+    else if (g.kind === 'pan') { if (g.click) this.click(p, g.button, e); }
     else if (g.kind === 'move') {
       this.refresh();
       // A plain click on one of several selected parts selects just that one.
@@ -239,10 +283,16 @@ export class Scene {
     const s = usePlanner.getState();
     this.reindex();
     if (button === 1) { const part = this.index.part(p); if (part) s.pickPart(part.partId, part.rotation); return; }
+    if (button === 2 && s.tool === 'connect') {
+      const arrow = this.begun ? null : this.arrowAt(p);
+      if (this.begun) this.begun = null; else if (arrow) s.change((l) => ({ ...l, connections: l.connections.filter((c) => c.id !== arrow.c.id) }), []);
+      this.redraw();
+      return;
+    }
     if (button === 2) { if (this.pending) this.pending = null; else s.setTool('select'); this.redraw(); return; }
     if (s.tool === 'select') s.select([]);
     else if (s.tool === 'place') { const at = this.placeAt(p); if (at) s.placeAt(at.x, at.y); }
-    else if (s.tool === 'connect') this.link(this.endAt(p), e, (a, b) => this.connect(a, b));
+    else if (s.tool === 'connect') { this.begun = null; s.select([]); }
     else if (s.tool === 'wire') this.link(this.nodeAt(p), e, (a, b) => this.wire(a, b));
   }
 
@@ -253,17 +303,6 @@ export class Scene {
     else if (sameRef(this.pending.ref, target.ref)) this.pending = null;
     else if (make(this.pending.ref, target.ref)) this.pending = e.ctrlKey || e.metaKey ? target : e.shiftKey ? this.pending : null;
     this.redraw();
-  }
-
-  private connect(a: PortRef, b: PortRef): boolean {
-    const s = usePlanner.getState(), l = s.design.layout;
-    if (l.connections.some((c) => (sameRef(c.from, a) && sameRef(c.to, b)) || (sameRef(c.from, b) && sameRef(c.to, a)))) { s.notify('These ends are already connected.'); return true; }
-    const port = (r: PortRef) => s.catalog.get(l.parts.find((p) => p.id === r.part)!.partId)!.ports.find((p) => p.id === r.port)!;
-    const [from, to] = orient({ ref: a, port: port(a) }, { ref: b, port: port(b) });
-    s.change((x) => ({ ...x, connections: [...x.connections, { id: `c${crypto.randomUUID()}`, from: from.ref, to: to.ref }] }));
-    // Knowing one direction can settle the rest of a line.
-    if (s.autoConnect) usePlanner.setState((n) => { const next = connectTouching(n.design.layout, n.catalog); return next.added ? { design: { ...n.design, layout: next.layout } } : {}; });
-    return true;
   }
 
   private wire(a: PortRef, b: PortRef): boolean {
@@ -340,8 +379,9 @@ export class Scene {
     const r = this.app.canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, key = `${part.id}|${port}`;
     if (key !== this.lit.key || this.traced?.layout !== s.design.layout) {
       const found = port ? this.trace().at({ part: part.id, port }) : null;
-      this.lit = { key, flow: found?.flow ?? null, machine: def.kind === 'machine' ? part.id : null };
-      usePlanner.setState({ tip: { ...(def.kind === 'pipe' ? this.pipeTip(part, def, found) : this.machineTip(part, def, port)), x, y } });
+      // While piping, only the arrows matter.
+      this.lit = { key, flow: s.tool === 'connect' ? null : (found?.flow ?? null), machine: def.kind === 'machine' ? part.id : null };
+      usePlanner.setState({ tip: { ...(def.kind === 'pipe' ? this.pipeTip(part, def, found) : this.machineTip(part, def, port)), x, y, docked: this.camera.zoom >= CLOSE } });
     } else if (s.tip) usePlanner.setState({ tip: { ...s.tip, x, y } });
   }
 
@@ -394,7 +434,9 @@ export class Scene {
   }
 
   private drawLit() {
-    const g = this.glow.clear(), { flow, machine } = this.lit, s = usePlanner.getState(), by = this.byId(), px = U / this.camera.zoom;
+    const close = this.camera.zoom >= CLOSE;
+    this.glow.clear(); this.under.clear();
+    const g = close ? this.under : this.glow, { flow, machine } = this.lit, s = usePlanner.getState(), by = this.byId(), px = U / this.camera.zoom;
     if (flow && !this.gesture && useLayers.getState().pipes === 'show') {
       const lines = () => {
         for (const { part, lane } of flow.lanes) {
@@ -406,13 +448,23 @@ export class Scene {
         // Links that jump, as with quantum piping.
         for (const id of flow.connections) { const c = this.jumps().get(id), l = c && this.linkLine(c, by, s.catalog); if (l) g.moveTo(l.from.x * U, l.from.y * U).lineTo(l.to.x * U, l.to.y * U); }
       };
-      lines(); g.stroke({ width: Math.max(26, 9 * px), color: COLORS.lit, alpha: 0.35, cap: 'round' });
-      lines(); g.stroke({ width: Math.max(9, 3 * px), color: COLORS.lit, cap: 'round' });
+      // Close by, the light stays behind the arrows and nodes.
+      if (close) {
+        lines(); g.stroke({ width: 9, color: COLORS.lit });
+        // Only what is in view, as a line can have thousands of pieces.
+        const v = this.view(), seen = (p: Point) => p.x > v.x - 6 && p.y > v.y - 6 && p.x < v.x + v.width && p.y < v.y + v.height;
+        for (const { part, lane } of flow.lanes) { const p = by.get(part), def = p && s.catalog.get(p.partId); if (p && def?.kind === 'pipe' && seen(p)) drawNodes(g, def, p.rotation, lane, p); }
+      }
+      else {
+        lines(); g.stroke({ width: Math.max(26, 9 * px), color: COLORS.lit, alpha: 0.35, cap: 'round' });
+        lines(); g.stroke({ width: Math.max(9, 3 * px), color: COLORS.lit, cap: 'round' });
+      }
       for (const [list, color] of [[flow.from, COLORS.output], [flow.to, COLORS.input]] as const) for (const { ref } of list) {
         const p = by.get(ref.part), def = p && s.catalog.get(p.partId), end = p && def && placedEnds(p, def).find((x) => x.port.id === ref.port);
         if (!end) continue;
         const x = Math.min(...end.tiles.map((t) => t.x)), y = Math.min(...end.tiles.map((t) => t.y)), w = Math.max(...end.tiles.map((t) => t.x)) - x + 1, h = Math.max(...end.tiles.map((t) => t.y)) - y + 1, grow = Math.max(4, 2 * px);
-        g.rect(x * U - grow, y * U - grow, w * U + 2 * grow, h * U + 2 * grow).stroke({ width: Math.max(6, 2.5 * px), color }).stroke({ width: Math.max(2, px), color: COLORS.lit });
+        g.rect(x * U - grow, y * U - grow, w * U + 2 * grow, h * U + 2 * grow).stroke({ width: close ? 3 * px : Math.max(6, 2.5 * px), color: close ? COLORS.lit : color });
+        if (!close) g.rect(x * U - grow, y * U - grow, w * U + 2 * grow, h * U + 2 * grow).stroke({ width: Math.max(2, px), color: COLORS.lit });
       }
     }
     // Names at the ends of the machine, as in the game.
@@ -458,11 +510,39 @@ export class Scene {
     this.indexed = { layout, catalog };
   }
 
-  private endAt(p: Point) {
-    const s = usePlanner.getState(), ref = this.pending?.ref;
-    const port = ref && s.catalog.get(s.design.layout.parts.find((x) => x.id === ref.part)?.partId ?? '')?.ports.find((x) => x.id === ref.port);
-    const hit = this.index.end(p, port?.type === 'product' ? { part: ref!.part, port } : undefined);
-    return hit && { ref: { part: hit.part.id, port: hit.end.port.id }, at: endPoint(hit.end, 0.6) };
+  /** The pipe node nearest to a point. */
+  private spotAt(p: Point): Spot | null {
+    const seen = new Set<string>();
+    this.reindex();
+    let best: Spot | null = null, near = Math.max(0.26, Math.min(0.5, 7 / this.camera.zoom));
+    for (const dx of [0, -1, 1]) for (const dy of [0, -1, 1]) for (const { part, def } of this.index.at({ x: p.x + dx, y: p.y + dy })) {
+      if (seen.has(part.id) || this.isHidden(def) || (def.kind !== 'pipe' && def.kind !== 'machine')) continue;
+      seen.add(part.id);
+      for (const node of nodesOf(part.id, def)) {
+        const end = placedEnds(part, def).find((x) => x.port.id === node.ports[0])!, own = def.kind === 'pipe' ? pipeNode(def, part.rotation, def.joinedLanes ? null : (end.port.lane ?? ''), end.port.id).at : null, at = own ? { x: own.x + part.x, y: own.y + part.y } : endPoint(end, 0), d = Math.hypot(at.x - p.x, at.y - p.y);
+        if (d < near) { near = d; best = { node, at }; }
+      }
+    }
+    return best;
+  }
+
+  /** The arrow nearest to a point. */
+  private arrowAt(p: Point): { c: Connection; from: Point; to: Point } | null {
+    const { catalog, design: { layout } } = usePlanner.getState(), by = this.byId();
+    let best: { c: Connection; from: Point; to: Point } | null = null, near = Math.min(0.3, 8 / this.camera.zoom);
+    if (useLayers.getState().pipes === 'show') for (const c of layout.connections) {
+      const a = by.get(c.from.part);
+      // Far away parts are skipped, as there can be thousands of arrows.
+      if (!a || Math.abs(a.x - p.x) > 40 || Math.abs(a.y - p.y) > 40) continue;
+      const l = this.linkLine(c, by, catalog), d = l ? distanceToLine(p, l.from, l.to) : Infinity;
+      if (d < near) { near = d; best = { c, from: l!.from, to: l!.to }; }
+    }
+    return best;
+  }
+
+  private pipe(done: Piped) {
+    const s = usePlanner.getState();
+    if (done.error !== undefined) s.notify(done.error); else s.change(() => done.layout);
   }
 
   private nodeAt(p: Point) {
@@ -497,15 +577,22 @@ export class Scene {
       const p = by.get(r.part), def = p && catalog.get(p.partId), end = p && def && placedEnds(p, def).find((e) => e.port.id === r.port);
       if (!p || !def || !end) return null;
       if (def.kind !== 'pipe') return { end, at: endPoint(end, 0), gap: 0.4, color: null };
-      const node = pipeNode(def, p.rotation, def.joinedLanes ? null : end.port.lane ?? '');
-      return { end, at: { x: node.at.x + p.x, y: node.at.y + p.y }, gap: nodeSize(def), color: node.color };
+      const node = pipeNode(def, p.rotation, def.joinedLanes ? null : end.port.lane ?? '', end.port.id);
+      // What leaves a bypass along the valve runs beside the output node, so that both can be seen.
+      return { end, def, at: { x: node.at.x + p.x, y: node.at.y + p.y }, gap: nodeSize(def), color: node.color };
     };
     const a = find(c.from), b = find(c.to);
     if (!a || !b) return null;
+    // The bypass node keeps its own double arrow.
+    const bypass = 'def' in a && !!a.def && isValve(a.def) && a.end.port.id.startsWith('side_');
+    if (bypass) {
+      const flat = a.end.side === 'left' || a.end.side === 'right';
+      if (flat ? Math.abs(b.at.x - a.at.x) < 0.3 : Math.abs(b.at.y - a.at.y) < 0.3) { const away = (a.end.side === 'left' || a.end.side === 'top' ? 1 : -1) * 0.27; for (const e of [a, b]) e.at = flat ? { x: e.at.x + away, y: e.at.y } : { x: e.at.x, y: e.at.y + away }; }
+    }
     const dx = b.at.x - a.at.x, dy = b.at.y - a.at.y, l = Math.hypot(dx, dy) || 1, wide = Math.min(a.end.port.width, b.end.port.width) >= 2;
     // Between ends that nearly meet, the arrow keeps a little length.
     const room = Math.max(0, l - 0.24), fit = Math.min(1, room / (a.gap + b.gap)), at = (p: Point, d: number) => ({ x: p.x + (dx / l) * d, y: p.y + (dy / l) * d });
-    return { touching: endsTouch(a.end, b.end), from: at(a.at, a.gap * fit), to: at(b.at, -b.gap * fit), node: a.color && a.at, color: a.color ? PIPE_COLORS[a.color] : COLORS.output, wide };
+    return { touching: endsTouch(a.end, b.end), from: at(a.at, a.gap * fit), to: at(b.at, -b.gap * fit), node: bypass ? null : a.color && a.at, color: a.color ? PIPE_COLORS[a.color] : COLORS.output, wide };
   }
 
   private wireLine(from: PortRef, to: PortRef, by: Map<string, PlacedPart>, catalog: Catalog) {
@@ -531,6 +618,8 @@ export class Scene {
     this.reindex();
     this.drawGrid();
     if (this.stale.parts) this.syncParts();
+    const thin = thinness(zoom);
+    if (thin !== this.thin) { this.thin = thin; this.stale.links = true; }
     if (this.stale.links) this.drawLinks();
     this.stale = { parts: false, links: false };
     this.cull();
@@ -600,14 +689,15 @@ export class Scene {
   /** Hides what is off screen or too small to read. */
   private cull() {
     const v = this.view(), scale = this.camera.zoom / U;
-    const layers = useLayers.getState();
+    const layers = useLayers.getState(), { building } = usePlanner.getState();
     this.flows.visible = layers.pipes === 'show' && this.camera.zoom >= 5 && this.gesture?.kind !== 'move';
     // Labels at the edge, once they can be read.
     for (const c of this.outside.children) if (c instanceof BitmapText) c.visible = 0.8 * 32 * scale > 6;
     for (const s of this.shown.values()) {
       const b = s.def ? rotatedSize(s.def.size, s.part.rotation) : { x: 1, y: 1 };
       // The margin covers masts that stand outside the listed size.
-      s.box.alpha = layers.machines === 'faded' && s.def?.kind !== 'pipe' ? 0.25 : 1;
+      // In a step of the build guide, only what it places stands out.
+      s.box.alpha = Math.min(layers.machines === 'faded' && s.def?.kind !== 'pipe' ? 0.25 : 1, !building || building.ids.has(s.part.id) ? 1 : building.beside.has(s.part.id) ? 0.45 : 0.12);
       s.box.visible = !this.isHidden(s.def) && s.part.x < v.x + v.width + 3 && s.part.x + b.x > v.x - 3 && s.part.y < v.y + v.height + 3 && s.part.y + b.y > v.y - 3;
       if (s.label) s.label.visible = s.label.scale.y * 32 * scale > 5;
     }
@@ -623,7 +713,7 @@ export class Scene {
   private beam(g: Graphics, { from, to, wide }: { from: Point; to: Point; wide: boolean }) {
     const dx = (to.x - from.x) * U, dy = (to.y - from.y) * U, l = Math.hypot(dx, dy);
     if (!l) return;
-    const size = wide ? 2 : 1, head = Math.min(l, 9 * size), ux = dx / l, uy = dy / l, x = from.x * U, y = from.y * U, w = 2.5 * size, h = 6 * size;
+    const size = (wide ? 2 : 1) * this.thin, head = Math.min(l, 9 * size), ux = dx / l, uy = dy / l, x = from.x * U, y = from.y * U, w = 2.5 * size, h = 6 * size;
     const mx = x + ux * (l - head), my = y + uy * (l - head);
     if (l > head) g.poly([x - uy * w, y + ux * w, mx - uy * w, my + ux * w, mx + uy * w, my - ux * w, x + uy * w, y - ux * w]);
     g.poly([mx - uy * h, my + ux * h, x + dx, y + dy, mx + uy * h, my - ux * h]);
@@ -633,38 +723,42 @@ export class Scene {
     const s = usePlanner.getState(), g = this.links.clear(), m = this.marks.clear(), by = this.byId(), { layout } = s.design, moving = this.gesture?.kind === 'move', f = moving ? this.flows : this.flows.clear();
     const problems = s.analysis?.problems.filter((p) => p.severity === 'error') ?? [];
     const badLinks = new Set(problems.flatMap((p) => [p.connection, p.wire]));
-    const layers = useLayers.getState();
-    if (layers.wires === 'show') for (const w of layout.wires) {
+    const layers = useLayers.getState(), step = s.building?.ids, dim = (...ids: string[]) => !!step && !ids.some((id) => step.has(id));
+    // Wires would only be in the way while piping.
+    if (layers.wires === 'show' && s.tool !== 'connect') for (const w of layout.wires) {
       const l = this.wireLine(w.from, w.to, by, s.catalog);
       if (!l) continue;
       const bad = badLinks.has(w.id);
-      if (s.selection.has(w.id)) g.moveTo(l.from.x * U, l.from.y * U).lineTo(l.to.x * U, l.to.y * U).stroke({ width: 10, color: COLORS.select, alpha: 0.6 });
+      if (s.selection.has(w.id)) g.moveTo(l.from.x * U, l.from.y * U).lineTo(l.to.x * U, l.to.y * U).stroke({ width: 10 * this.thin, color: COLORS.select, alpha: 0.6 });
       // Wires keep the colour of their node, which can be red, so a problem shows as a wide glow.
-      if (bad) g.moveTo(l.from.x * U, l.from.y * U).lineTo(l.to.x * U, l.to.y * U).stroke({ width: 16, color: COLORS.error, alpha: 0.5 });
-      g.moveTo(l.from.x * U, l.from.y * U).lineTo(l.to.x * U, l.to.y * U).stroke({ width: 3, color: l.color, alpha: 0.9 });
+      if (bad) g.moveTo(l.from.x * U, l.from.y * U).lineTo(l.to.x * U, l.to.y * U).stroke({ width: 16 * this.thin, color: COLORS.error, alpha: 0.5 });
+      g.moveTo(l.from.x * U, l.from.y * U).lineTo(l.to.x * U, l.to.y * U).stroke({ width: 3 * this.thin, color: l.color, alpha: dim(w.id) ? 0.1 : 0.9 });
     }
     // All arrows of one colour are drawn in one go, which keeps large layouts fast.
-    const h = this.glows.clear(), beams = new Map<number, NonNullable<ReturnType<Scene['linkLine']>>[]>();
+    const h = this.glows.clear(), beams = new Map<number, NonNullable<ReturnType<Scene['linkLine']>>[]>(), faint: NonNullable<ReturnType<Scene['linkLine']>>[] = [];
     if (layers.pipes === 'show') for (const c of layout.connections) {
       // While dragging, ordinary joints are hidden, which keeps large layouts smooth.
       if (moving && s.analysis?.kinds.get(c.id) === 'normal' && !s.selection.has(c.id)) continue;
       const l = this.linkLine(c, by, s.catalog);
       if (!l) continue;
+      if (dim(c.from.part, c.to.part)) { faint.push(l); continue; }
       const kind = s.analysis?.kinds.get(c.id) ?? (l.touching ? 'normal' : 'simple');
       // Quantum piping, problems and the selection show as a glow behind the arrow.
       const glow = badLinks.has(c.id) ? COLORS.error : kind === 'normal' ? null : COLORS[kind];
       const line = () => h.moveTo(l.from.x * U, l.from.y * U).lineTo(l.to.x * U, l.to.y * U);
-      if (s.selection.has(c.id)) line().stroke({ width: 26, color: COLORS.select, alpha: 0.8 });
+      if (s.selection.has(c.id)) line().stroke({ width: 26 * this.thin, color: COLORS.select, alpha: 0.8 });
       if (glow !== null) {
-        const width = badLinks.has(c.id) ? 22 : 13;
+        const width = (badLinks.has(c.id) ? 22 : 13) * this.thin;
         // The dark rim keeps orange visible on the bronze of item pipes.
-        line().stroke({ width: width + 5, color: COLORS.background });
+        line().stroke({ width: width + 5 * this.thin, color: COLORS.background });
         line().stroke({ width, color: glow });
       }
       const list = beams.get(l.color);
       if (list) list.push(l); else beams.set(l.color, [l]);
     }
     const on = moving ? g : f, tips = new Map([...beams.values()].flat().flatMap((l) => (l.node ? [[`${l.node.x},${l.node.y}`, l] as const] : [])));
+    for (const l of faint) this.beam(on, l);
+    if (faint.length) on.fill({ color: PIPE_COLORS.arrow, alpha: 0.07 });
     for (const [color, list] of beams) { for (const l of list) this.beam(on, l); on.fill({ color, alpha: 0.95 }); }
     // The white arrow on each node says where it sends things.
     for (const l of tips.values()) this.triangle(on, l.node!, l.from, l.to, l.wide ? 7 : 4);
@@ -684,7 +778,7 @@ export class Scene {
     }
     for (const p of layout.parts) if (p.locked) outline(p.id, COLORS.locked, 3);
     for (const a of layout.areas ?? []) m.rect(a.x * U, a.y * U, a.width * U, a.height * U).fill({ color: COLORS.locked, alpha: 0.1 }).stroke({ width: 4, color: COLORS.locked });
-    for (const id of s.selection) outline(id, COLORS.select, 7);
+    for (const id of s.selection) outline(id, COLORS.select, this.camera.zoom >= CLOSE ? 3 : 7);
   }
 
   /** Marks where something enters or leaves the layout, with what and how much. */
@@ -746,6 +840,21 @@ export class Scene {
       for (const problem of test) if (problem.parts.some((id) => mine.has(id))) for (const t of problem.tiles ?? []) g.rect(t.x * U, t.y * U, U, U).fill({ color: COLORS.error, alpha: 0.6 });
     };
     const gesture = this.gesture;
+    if (s.tool === 'connect' && p) {
+      const target = this.spotAt(p), ring = (at: Point, color: number) => g.circle(at.x * U, at.y * U, Math.max(0.27 * U, 7 * px)).stroke({ width: Math.max(0.05 * U, 2 * px), color });
+      const moving = gesture?.kind === 'arrow' ? gesture : null, first = moving?.from ?? this.begun, arrow = !first && !target ? this.arrowAt(p) : null;
+      if (first) {
+        const a = first.at, b = target?.at ?? p, back = moving?.move?.which === 'from';
+        // The same arrow once more takes it out, which shows in red.
+        const color = target && !moving?.move && sameArrows(s.design.layout, s.catalog, first.node, target.node).length ? COLORS.error : COLORS.select;
+        ring(a, color);
+        g.moveTo(a.x * U, a.y * U).lineTo(b.x * U, b.y * U).stroke({ width: Math.max(0.09 * U * this.thin, 2 * px), color });
+        if (Math.hypot(a.x - b.x, a.y - b.y) > 0.3) { const [m, n] = back ? [b, a] : [a, b]; this.triangle(g, { x: (m.x + n.x) / 2, y: (m.y + n.y) / 2 }, m, n, Math.max(0.2 * U * this.thin, 6 * px)); g.fill(color); }
+      }
+      if (target) ring(target.at, COLORS.select);
+      // The arrow that a click would take.
+      if (arrow) g.moveTo(arrow.from.x * U, arrow.from.y * U).lineTo(arrow.to.x * U, arrow.to.y * U).stroke({ width: Math.max(0.34 * U * this.thin, 8 * px), color: COLORS.select, alpha: 0.55 });
+    }
     if (gesture?.kind === 'pipe') show({ parts: pipeRun(s.pipeStyle, gesture.from, gesture.to, s.acrossFirst), connections: [], wires: [] });
     else if (gesture?.kind === 'box') {
       const { from: a, to: b, lock } = gesture, r = lock ? areaOf(a, b) : { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y) };
@@ -754,8 +863,8 @@ export class Scene {
     else if (p && s.tool === 'place' && s.placing) {
       const at = this.placeAt(p)!;
       show({ ...s.placing, parts: s.placing.parts.map((x, i) => ({ ...x, id: `ghost${i}`, x: x.x + at.x, y: x.y + at.y })) });
-    } else if (s.tool === 'connect' || s.tool === 'wire') {
-      const target = p && (s.tool === 'connect' ? this.endAt(p) : this.nodeAt(p));
+    } else if (s.tool === 'wire') {
+      const target = p && this.nodeAt(p);
       if (target) g.circle(target.at.x * U, target.at.y * U, 0.42 * U).stroke({ width: 3 * px, color: COLORS.select });
       if (this.pending) {
         const a = this.pending.at, b = target?.at ?? p;

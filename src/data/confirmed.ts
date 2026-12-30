@@ -1,4 +1,4 @@
-import type { PartDef } from '../engine/types';
+import type { PartDef, ProductPort } from '../engine/types';
 
 /**
  * Machines that the game keeps apart, with the radius of the circle it shows while placing one.
@@ -13,10 +13,29 @@ export const SPACING: Record<string, number | null> = { m_mineshaft_drill: 60, m
  * because they are drawn in another size.
  * The Large Turbine has no drawing. The wiki shows its inlet side sharing 1 tile with a Boiler, so that side has
  * to be soft. Its other sides count as solid until they are known.
+ * The Blast Furnace is from the video "1u/s Gearbox Factory Tutorial" by Fizzy Gamer (4:00), where five of them stand
+ * side by side, 7 tiles from one to the next. Its front and back count as solid until they are known.
  */
 export const SOFT_EDGES: Record<string, [number, number, number, number]> = {
   m_electrolysis_plant: [1, 1, 1, 1], m_chemical_reactor: [1, 1, 1, 1], m_industrial_electric_furnace: [1, 1, 1, 1], m_electric_furnace: [1, 1, 1, 1],
-  m_grinder: [0, 1, 0, 1], m_large_turbine: [0, 0, 0, 1],
+  m_grinder: [0, 1, 0, 1], m_large_turbine: [0, 0, 0, 1], m_blast_furnace: [1, 0, 1, 0],
+};
+
+/**
+ * Machine ends that are somewhere else than the wiki data says.
+ * The output of the Plastic Refinery is over the third tile from the side with the inputs, not the second. From
+ * the user, with a screenshot.
+ * The inputs of the Plastic Production Facility are over the fifth and seventh of its 8 tiles, counted from the side
+ * where the output is. Measured in the user's screenshot of two that stand side by side.
+ */
+export const PORTS: Record<string, Record<string, Partial<Pick<ProductPort, 'x' | 'y'>>>> = {
+  m_plastic_refinery: { m_plastic_refinery_port_4: { x: 12 } },
+  m_plastic_production_facility: { m_plastic_production_facility_port_3: { y: 6 }, m_plastic_production_facility_port_4: { y: 4 } },
+};
+/** Where these ends were in earlier versions of the planner, to correct the pipes of older designs. */
+export const MOVED_PORTS: typeof PORTS = {
+  m_plastic_refinery: { m_plastic_refinery_port_4: { x: 13 } },
+  m_plastic_production_facility: { m_plastic_production_facility_port_3: { y: 5 }, m_plastic_production_facility_port_4: { y: 3 } },
 };
 
 /**

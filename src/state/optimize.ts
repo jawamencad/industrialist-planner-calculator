@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type { Layout } from '../engine/types';
 import type { OptimizeReply, OptimizeRequest } from '../generate/optimize.worker';
 import type { Best, Effort } from '../generate/optimize';
+import type { Even } from '../generate/rows';
 import { isBetter, scoreOf, type Goal, type Score, type Together } from '../generate/score';
 import { usePlanner } from './store';
 
@@ -11,8 +12,8 @@ interface OptimizeState {
   /** Which machines stay together. */
   together: Together;
   effort: Effort;
-  /** Whether valves divide what machines share evenly. */
-  even: boolean;
+  /** Whether what machines share is divided evenly, and how. */
+  even: Even;
   phase: 'idle' | 'running' | 'stopped' | 'finished';
   done: number;
   text: string;

@@ -1,4 +1,4 @@
-import { Color, GraphicsContext } from 'pixi.js';
+import { Color, GraphicsContext, type Graphics } from 'pixi.js';
 import { endPoint } from '../engine/edit';
 import { partShape, rotatedSize } from '../engine/geometry';
 import type { PartDef, Point, Rotation, Side } from '../engine/types';
@@ -119,9 +119,15 @@ const METAL = { Item: 0xc79a5b, Fluid: 0x7db4c4 }, RUST = { Item: 0x96643a, Flui
 const lanesOf = (def: PartDef): (string | null)[] => (def.joinedLanes ? [null] : [...new Set(def.ports.flatMap((p) => (p.type === 'product' ? [p.lane ?? ''] : [])))]);
 /** Half the width of the nodes of a pipe, in tiles. */
 export const nodeSize = (def: PartDef) => (def.ports.some((p) => p.type === 'product' && p.width >= 2) ? 0.36 : lanesOf(def).length > 1 ? 0.16 : 0.2);
+export const isValve = (def: PartDef) => /_valve_control$/.test(def.id);
 /** The node of one lane of a pipe piece. An intersection has a red and a blue one, side by side. */
-export function pipeNode(def: PartDef, rotation: Rotation, lane: string | null): { at: Point; color: 'red' | 'blue' } {
+export function pipeNode(def: PartDef, rotation: Rotation, lane: string | null, port?: string): { at: Point; color: 'red' | 'blue' } {
   const lanes = lanesOf(def), color = lane === 'red' ? 'red' : 'blue', size = rotatedSize(def.size, rotation);
+  // A valve has a node for its input, its bypass in the middle, and its output.
+  if (isValve(def) && port) {
+    const ends = partShape(def, rotation).ends.filter((e) => e.port.id === port);
+    if (ends[0]) return { at: endPoint(ends[0], 0), color };
+  }
   if (def.joinedLanes) return { at: { x: size.x / 2, y: size.y / 2 }, color };
   const { middle } = laneLines(def, rotation, lane);
   // Pipes that run through different places need no room for each other.
@@ -129,6 +135,20 @@ export function pipeNode(def: PartDef, rotation: Rotation, lane: string | null):
   if (!near) return { at: middle, color };
   const off = nodeSize(def) * 1.2 * (color === 'red' || (!lanes.includes('red') && lanes.indexOf(lane ?? '') === 0) ? -1 : 1);
   return { at: { x: middle.x + off, y: middle.y + off }, color };
+}
+
+/** The nodes of one lane of a pipe piece, whose corner lies at `by`. */
+export function drawNodes(g: GraphicsContext | Graphics, def: PartDef, rotation: Rotation, lane: string | null, by: Point = { x: 0, y: 0 }) {
+  const half = nodeSize(def), node = (port?: string) => { const { at, color } = pipeNode(def, rotation, lane, port); return { at: { x: at.x + by.x, y: at.y + by.y }, color }; };
+  const square = ({ at, color }: ReturnType<typeof node>) => g.rect((at.x - half) * U, (at.y - half) * U, 2 * half * U, 2 * half * U).fill(PIPE_COLORS[color]);
+  square(node());
+  if (!isValve(def)) return;
+  for (const port of ['in', 'out']) square(node(port));
+  // Which way the input leads on, and the two sides of the bypass, as the game shows them.
+  const a = node('in').at, m = node('side_a').at, d = { x: Math.sign(m.x - a.x), y: Math.sign(m.y - a.y) }, n = { x: -d.y, y: d.x };
+  const tip = (at: Point, t: Point, s: number) => g.poly([(at.x + t.x * s) * U, (at.y + t.y * s) * U, (at.x - t.x * s * 0.4 - t.y * s) * U, (at.y - t.y * s * 0.4 + t.x * s) * U, (at.x - t.x * s * 0.4 + t.y * s) * U, (at.y - t.y * s * 0.4 - t.x * s) * U]).fill(PIPE_COLORS.arrow);
+  tip(a, d, 0.12);
+  for (const k of [1, -1]) tip({ x: m.x + n.x * 0.1 * k, y: m.y + n.y * 0.1 * k }, { x: n.x * k, y: n.y * k }, 0.07);
 }
 
 /** Shaped like in the game: square for items and round for fluids. */
@@ -169,10 +189,7 @@ function drawPipe(def: PartDef, rotation: Rotation) {
     const p = endPoint(e, 0.85), flat = e.side === 'top' || e.side === 'bottom', w = e.port.width * U * 0.62;
     g.rect(p.x * U - (flat ? w / 2 : 2.5), p.y * U - (flat ? 2.5 : w / 2), flat ? w : 5, flat ? 5 : w).fill(COLORS[e.port.direction]);
   }
-  for (const lane of lanes) {
-    const { at, color } = pipeNode(def, rotation, lane);
-    g.rect((at.x - half) * U, (at.y - half) * U, 2 * half * U, 2 * half * U).fill(PIPE_COLORS[color]);
-  }
+  for (const lane of lanes) drawNodes(g, def, rotation, lane);
   for (const { port, centre } of shape.nodes) g.circle(centre.x * U, centre.y * U, 7).fill(POWER_COLORS[port.power_type]!);
   return g;
 }

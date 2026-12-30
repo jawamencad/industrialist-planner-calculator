@@ -3,8 +3,9 @@ import { applyEdits, buildCatalog, loadGameData, type Catalog, type GameData, ty
 import { exportDesign, importDesign, isCalculatorSave, newDesign, type Design, type PartEdit, type PartEdits } from '../data/designs';
 import type { Block } from './db';
 import type { Analysis } from '../engine/checker';
-import { addClip, boundsOf, connectTouching, copyParts, moveParts, newId, removeItems, renewClip, rotateGroup, rotateParts, type Box, type Clip, type PipeStyle } from '../engine/edit';
+import { addClip, boundsOf, connectTouching, copyParts, moveParts, newId, removeItems, renewClip, rotateGroup, rotateParts, untangle, type Box, type Clip, type PipeStyle } from '../engine/edit';
 import type { Area, Layout } from '../engine/types';
+import { realign } from '../generate/realign';
 import { repair } from '../generate/repair';
 import type { CheckReply, CheckRequest } from './checker.worker';
 import * as db from './db';
@@ -12,7 +13,7 @@ import * as db from './db';
 export type Tool = 'select' | 'place' | 'pipe' | 'connect' | 'wire' | 'lock';
 /** One product at a machine end or in a pipe. */
 export interface TipRow { way: 'input' | 'output' | 'flow'; text: string; amount: string; note?: string }
-export interface Tip { title: string; text?: string; rows: TipRow[]; x: number; y: number }
+export interface Tip { title: string; text?: string; rows: TipRow[]; x: number; y: number; /** Shown in a corner, so that it covers nothing in a close view. */ docked?: boolean }
 const HISTORY = 300;
 
 interface State {
@@ -39,6 +40,10 @@ interface State {
   reroute: boolean;
   /** The build guide is open. */
   guide: boolean;
+  /** The step of the build guide on show: what it places, and what that connects to. Everything else is faded. */
+  building: { ids: ReadonlySet<string>; beside: ReadonlySet<string> } | null;
+  /** The step of the build guide that was open last. It counts only for this very layout and corner. */
+  guideAt: { step: number; layout: Layout; corner: string | null } | null;
   analysis: Analysis | null;
   /** The layout `analysis` belongs to. */
   analysed: Layout | null;
@@ -102,10 +107,20 @@ const atOrigin = (clip: Clip, catalog: Catalog): Clip => {
   return b ? { ...clip, parts: clip.parts.map((p) => ({ ...p, x: p.x - b.x, y: p.y - b.y })) } : clip;
 };
 
+const CORRECTED = 'Some pipe ends of the Plastic Refinery and the Plastic Production Facility';
+/** A design from before a machine end was corrected, with its pipes moved to the right spot. */
+function aligned(design: Design, catalog: Catalog, edits: PartEdits): { design: Design; note?: string } {
+  const clean = untangle(design.layout, catalog), { layout, moved, left } = realign(clean.layout, catalog, newId, (id) => id in edits);
+  const apart = clean.removed ? `${clean.removed} connection${clean.removed > 1 ? 's' : ''} between pipes that only pass each other ${clean.removed > 1 ? 'were' : 'was'} removed.` : '';
+  if (!moved && !left) return apart ? { design: { ...design, layout }, note: apart } : { design };
+  const wrong = left ? ` ${left} pipe${left > 1 ? 's' : ''} could not be moved. The checks show where.` : '';
+  return { design: moved || apart ? { ...design, layout } : design, note: `${CORRECTED} were one tile off in our data.${moved ? ` ${moved} pipe${moved > 1 ? 's' : ''} moved to fit.` : ''}${wrong}${apart && ` ${apart}`}` };
+}
+
 export const usePlanner = create<State>()((set, get) => ({
   view: 'calculator', ready: false, data: null, baseCatalog: new Map(), catalog: new Map(), edits: {}, design: newDesign(), past: [], future: [],
   selection: new Set(), tool: 'select', placing: null, clipboard: null, blocks: [], pipeStyle: 'fluid_3', acrossFirst: true, wireNode: 0,
-  autoConnect: true, reroute: true, guide: false, analysis: null, analysed: null, saving: 'saved', notice: null, hover: '', tip: null, focus: null, editing: null,
+  autoConnect: true, reroute: true, guide: false, building: null, guideAt: null, analysis: null, analysed: null, saving: 'saved', notice: null, hover: '', tip: null, focus: null, editing: null,
 
   async start() {
     let design = newDesign(), edits: PartEdits = {};
@@ -117,9 +132,12 @@ export const usePlanner = create<State>()((set, get) => ({
     } catch (e) { get().notify(`The last design could not be opened. It was left untouched. ${message(e)}`, true); }
     try {
       const { data, catalog } = await load(design.version);
+      const fixed = aligned(design, catalog, edits);
+      design = fixed.design;
       // Opens where there is something to see.
       set({ view: design.layout.parts.length && !design.line.steps.length ? 'planner' : 'calculator', ready: true, design, edits, data, baseCatalog: catalog, catalog: applyEdits(catalog, edits) });
       get().zoomTo();
+      if (fixed.note) { set((s) => ({ design: { ...s.design } })); get().notify(fixed.note); }
     } catch (e) { get().notify(`The game data could not be loaded. ${message(e)}`, true); }
   },
   notify: (text, error = false) => set({ notice: { text, error } }),
@@ -225,11 +243,14 @@ export const usePlanner = create<State>()((set, get) => ({
     } catch (e) { get().notify(`The game data could not be loaded. ${message(e)}`, true); }
   },
   rename: (name) => set((s) => ({ design: { ...s.design, name: name.trim().slice(0, 200) || 'New design' } })),
-  async openDesign(design) {
-    const { data, catalog } = await load(design.version);
+  async openDesign(opened) {
+    const { data, catalog } = await load(opened.version);
     await flushSave();
+    const { design, note } = aligned(opened, catalog, get().edits);
     set((s) => ({ design, data, baseCatalog: catalog, catalog: applyEdits(catalog, s.edits), past: [], future: [], selection: new Set(), analysis: null, analysed: null, tool: 'select', placing: null }));
     get().zoomTo();
+    // Counts as a change, so the corrected design is stored.
+    if (note) { set((s) => ({ design: { ...s.design } })); get().notify(note); }
   },
   async openStored(id) {
     try {
@@ -260,9 +281,10 @@ export const usePlanner = create<State>()((set, get) => ({
       const kept = Object.entries(edits).filter(([id, e]) => mine[id] && JSON.stringify(mine[id]) !== JSON.stringify(e)).length;
       if (fresh.length) { const all = { ...mine, ...Object.fromEntries(fresh) }; if (editsReadable) await db.saveEdits(all); set({ edits: all }); }
       await get().openDesign(design);
+      const note = get().notice?.text ?? '';
       // Counts as a change, so an imported design is stored at once.
       set((s) => ({ design: { ...s.design } }));
-      get().notify(`Opened "${design.name}".${kept ? ` ${kept} edited machine${kept > 1 ? 's differ' : ' differs'} from yours. Yours was kept.` : ''}`);
+      get().notify(`Opened "${design.name}".${kept ? ` ${kept} edited machine${kept > 1 ? 's differ' : ' differs'} from yours. Yours was kept.` : ''}${/^\d+ connection|^Some pipe ends/.test(note) ? ` ${note}` : ''}`);
     } catch (e) { get().notify(message(e), true); }
   },
   async setEdit(partId, edit) {

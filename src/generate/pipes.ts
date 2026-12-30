@@ -72,11 +72,21 @@ export function buildPipes(router: Router, nets: Net[], catalog: Catalog, offset
     ids.forEach((n, i) => lanes.set(`${part.id}|${n}`, best.picks[i]!));
     return part;
   };
+  /** An intersection in front of a machine: one pipe serves the end there, the other passes to another end of the machine. */
+  const dive = (x: number, y: number): PlacedPart => {
+    const { net: other, side } = router.diveAt(x, y)!, own = router.owner[y * router.w + x]!, a = typeOf.get(own)!, b = typeOf.get(other)!, across = side % 2 === 0;
+    const part = a === b ? add(`pipe_${a === 'Item' ? 'item' : 'fluid'}_3_intersection`, x, y, 0) : add('pipe_mixed_3_intersection', x, y, (a === 'Item') === across ? 0 : 1);
+    // The machine end is joined to the pipe that passes it sideways, on a side where that pipe goes on.
+    const along = across ? [1, 3] : [0, 2], on = router.sidesAt(own, x, y), ends = partShape(catalog.get(part.partId)!, part.rotation).ends, at = (s: number) => ends.find((e) => e.side === SIDES[s])!.port.id;
+    lanes.set(`${part.id}|${own}`, new Map([[along[0]!, at(along[0]!)], [along[1]!, at(along[1]!)], [side, at(along.find((s) => on.includes(s)) ?? along[0]!)]]));
+    return part;
+  };
   const crossing = (net: Net, x: number, y: number): PlacedPart => {
     const key = y * router.w + x, old = crossings.get(key);
     if (old) return old;
     // A pipe that was already there has a negative number.
     if (open && (router.owner[key]! < 0 || router.under[key]! < 0)) { const made = open(x, y, net.type); crossings.set(key, made); return made; }
+    if (router.diveAt(x, y)) { const part = dive(x, y); crossings.set(key, part); return part; }
     if (router.isShared(x, y)) { const part = share(x, y); crossings.set(key, part); return part; }
     const across = typeOf.get(router.owner[key]!)!, down = typeOf.get(router.under[key]!)!;
     const part = net.width === 2 ? add('pipe_large_4_intersection', x, y, 0)
@@ -103,7 +113,7 @@ export function buildPipes(router: Router, nets: Net[], catalog: Catalog, offset
     for (const n of nodes) {
       const sides = taken(n);
       if (sides.length < 2 || isStraight(n)) continue;
-      const { piece, rotation } = square(sides), part = router.isShared(n.x, n.y) ? crossing(net, n.x, n.y) : add(`pipe_${style}_${piece}`, n.x, n.y, rotation);
+      const { piece, rotation } = square(sides), part = router.isShared(n.x, n.y) || (router.diveAt(n.x, n.y) && router.diveAt(n.x, n.y)!.net !== net.id) ? crossing(net, n.x, n.y) : add(`pipe_${style}_${piece}`, n.x, n.y, rotation);
       blocks.set(n, part);
       for (const s of sides) { const { terminal, flow } = n.sides[s]!; if (terminal !== undefined) finish(terminal, endOn(net, part, s), flow); }
     }

@@ -19,6 +19,7 @@ export const RULES = {
   sameMachineFree: rule(true, 'wiki', 'Ports on the same model connect at any distance.'),
   clipSoftOnly: rule(true, 'seen', 'Models may only overlap where both have a soft edge. From the user: two machines with a soft edge of 1 tile go 1 tile into each other, not 2.'),
   clipMinSize: rule(3, 'wiki', 'Only structures of 6 studs or larger can clip.'),
+  clipOverPipes: rule(true, 'seen', 'The soft edge of a machine may lie on top of a pipe, although the wiki says that small structures cannot clip. Seen in the video "1u/s Gearbox Factory Tutorial" by Fizzy Gamer: the backs of Coal Drills (6:20) and a Natural Gas Well (34:55).'),
   clipSizeMeasure: rule('longest side' as const, 'assumed', 'The wiki does not say which side the 6 studs refers to.'),
   simpleQuantumDistance: rule(8, 'assumed', 'Longer or hidden connections count as Extreme.'),
   poleRangeMeasure: rule('pole centre to node centre, straight line' as const, 'assumed', 'The game shows a circle centred on the pole. Which point of the other model has to be inside is not tested.'),

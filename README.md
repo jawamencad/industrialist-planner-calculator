@@ -3,6 +3,7 @@
 A fan-made calculator and factory planner for the Roblox game **Industrialist**, for V1.0 and V1.1.
 
 **[Open the site](https://jawamencad.github.io/industrialist-planner-calculator/)**. There is nothing to install.
+This is version 0.2. See [what is new](CHANGELOG.md).
 
 > [!WARNING]
 > V1.1 machines and recipes are **experimental**. Check them in the game before you rely on them.
@@ -23,7 +24,7 @@ A fan-made calculator and factory planner for the Roblox game **Industrialist**,
 - Use clipping, dual piping, quantum piping, and valves that divide evenly.
 - Follow a step by step build guide.
 
-Designs are saved in your browser only. Use **Export** to keep a copy. It works best on a computer with a mouse.
+Designs are saved in your browser only. Use **Export** to keep a copy. The site counts visits with [GoatCounter](https://www.goatcounter.com), without cookies. It works best on a computer with a mouse.
 
 ## Credits
 

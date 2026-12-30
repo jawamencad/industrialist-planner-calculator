@@ -1,10 +1,13 @@
-import { valveSetting } from '../engine/guide';
+import { valveText } from '../engine/guide';
 import { ArrowLeftRight, ListChecks, Sigma, TriangleAlert } from 'lucide-react';
 import { useMemo } from 'react';
 import type { ConnectionKind, Problem } from '../engine/checker';
-import { boundsOf } from '../engine/edit';
+import { boundsOf, newId, swapOutputs, swappable } from '../engine/edit';
 import { RULES } from '../engine/rules';
 import type { Connection, PartDef, PortRef, Wire } from '../engine/types';
+import { halves, useJunctions as swapHalves } from '../generate/halves';
+import { editPipe, pipesAt } from '../generate/repair';
+import { connectSelf, selfPipes } from '../generate/self';
 import { usePlanner } from '../state/store';
 import { money, plural, power, rate, Status } from './labels';
 import { LayersPanel } from './LayersPanel';
@@ -31,13 +34,48 @@ export function Amount({ label, unit, value, min = 0, max = Infinity, onChange }
   );
 }
 
+/** Every arrow at a pipe piece, with a way to take it out. */
+function PipeLinks({ id }: { id: string }) {
+  const layout = usePlanner((s) => s.design.layout), catalog = usePlanner((s) => s.catalog), part = layout.parts.find((p) => p.id === id), valve = /_valve_control$/.test(part?.partId ?? '');
+  const links = layout.connections.filter((c) => c.from.part === id || c.to.part === id), name = (r: PortRef) => catalog.get(layout.parts.find((p) => p.id === r.part)?.partId ?? '')?.name ?? 'Missing';
+  const { select, change } = usePlanner.getState();
+  return <>
+    <ul className="ports">{links.map((c) => {
+      const out = c.from.part === id, own = out ? c.from : c.to, end = valve ? (own.port === 'in' ? 'Input from' : own.port === 'out' ? 'Output to' : 'Bypass to') : out ? 'To' : 'From';
+      return <li key={c.id}><span className={`dot ${out ? 'output' : 'input'}`} /><button className="link" onClick={() => select([c.id])}>{`${end} ${name(out ? c.to : c.from)}${c.flow ? `, ${rate(c.flow, false)}` : ''}`}</button><button onClick={() => change((l) => ({ ...l, connections: l.connections.filter((x) => x.id !== c.id) }))}>Disconnect</button></li>;
+    })}</ul>
+    <div className="row"><button onClick={() => { select([]); usePlanner.getState().setTool('connect'); }}>Pipe by hand</button>{valve && links.length > 1 && <button title="The bypass gets what goes to the output now, and the other way round." onClick={() => change((l) => swapOutputs(l, new Set([id])))}>Swap output and bypass</button>}</div>
+  </>;
+}
+
+/** What can be done with a whole pipe instead of one piece of it. */
+function PipeActions({ id }: { id: string }) {
+  const layout = usePlanner((s) => s.design.layout), catalog = usePlanner((s) => s.catalog), data = usePlanner((s) => s.data);
+  const runs = useMemo(() => pipesAt(layout, catalog, id), [layout, catalog, id]);
+  const edit = (lane: string, way: 'again' | 'remove') => {
+    const { change, notify } = usePlanner.getState(), { layout: next, report, loose } = editPipe(layout, catalog, lane, way, newId);
+    if (report.length) notify(`Nothing was changed. ${report[0]!.message}`, true);
+    else { change(() => next, []); if (loose) notify(`The pipe was laid again. ${plural(loose, 'loose piece')} in the way ${loose === 1 ? 'was' : 'were'} removed.`); }
+  };
+  return <>{runs.map((r) => (
+    <div className="loops" key={r.lane}>
+      <p>{`${data?.products.find((p) => p.id === r.product)?.name ?? 'Pipe without a product'}: ${plural(r.parts.length, 'piece')} in this pipe`}</p>
+      <div className="row">
+        <button onClick={() => { const s = usePlanner.getState(); s.select(r.parts); s.zoomTo(r.parts); }}>Select all</button>
+        <button title="Finds a new way for this pipe. Pipes that cross it stay as they are." onClick={() => edit(r.lane, 'again')}>Lay again</button>
+        <button title="Takes out this pipe. Pipes that cross it stay as they are." onClick={() => edit(r.lane, 'remove')}>Remove pipe</button>
+      </div>
+    </div>
+  ))}</>;
+}
+
 function PartInfo({ id }: { id: string }) {
   const s = usePlanner();
   const part = s.design.layout.parts.find((p) => p.id === id);
   const def = part && s.catalog.get(part.partId);
   if (!part) return null;
   if (!def) return <><h2>Unknown part</h2><p>"{part.partId}" does not exist in V{s.design.version}.</p></>;
-  const links = [...s.design.layout.connections, ...s.design.layout.wires], setting = valveSetting(part, s.design.layout.connections);
+  const links = [...s.design.layout.connections, ...s.design.layout.wires], setting = valveText(part, s.design.layout.connections);
   return (
     <>
       <h2>{def.name}</h2>
@@ -46,7 +84,7 @@ function PartInfo({ id }: { id: string }) {
       <p className="muted">Position {part.x}, {part.y}. Turned {part.rotation * 90}°.{part.locked && ' Locked.'}{def.pole && ` Range ${def.pole.range ?? 'unknown'} tiles, ${def.pole.nodeCapacity.toLocaleString('en-US')} MF/s per node.`}</p>
       {def.kind === 'machine' && <p className="muted">{def.solidCore ? 'The darker area can be clipped into the darker area of another machine.' : 'No clipping data, so it counts as fully solid.'}</p>}
       {def.spacing !== undefined && <p>{def.spacing === null ? `The game keeps ${def.name}s apart. How far is not known yet.` : `Other ${def.name}s have to stay ${def.spacing} tiles away, from middle to middle.`}</p>}
-      {setting !== null && <p>{`Set it to ${setting.toLocaleString('en-US', { maximumFractionDigits: 4 })}/s for the side. The rest goes straight on.`}</p>}
+      {setting !== null && <p>{`Set its bypass to ${setting}. The rest goes to its output.`}</p>}
       {def.note && <p>{def.note}</p>}
       {def.reach && <p>{`Reaches ${def.reach} tiles from its middle, as the circle shows. A part counts when its edge is inside.`}</p>}
       {!!def.unconfirmed?.length && (
@@ -64,6 +102,8 @@ function PartInfo({ id }: { id: string }) {
           })}
         </ul>
       )}
+      {def.kind === 'pipe' && <PipeLinks id={id} />}
+      {def.kind === 'pipe' && <PipeActions id={id} />}
       {def.kind === 'machine' && <button onClick={() => usePlanner.setState({ editing: def.id })}>Edit data</button>}
     </>
   );
@@ -108,7 +148,10 @@ function LinkInfo({ link, wire }: { link: Connection | Wire; wire: boolean }) {
 
 function Problems() {
   const analysis = usePlanner((s) => s.analysis), select = usePlanner((s) => s.select), zoomTo = usePlanner((s) => s.zoomTo);
-  const layout = usePlanner((s) => s.design.layout);
+  const layout = usePlanner((s) => s.design.layout), catalog = usePlanner((s) => s.catalog);
+  const over = useMemo(() => (layout.settings.quantum === 'off' ? [] : swappable(layout, catalog)), [layout, catalog]);
+  const half = useMemo(() => halves(layout, catalog), [layout, catalog]);
+  const loops = useMemo(() => selfPipes(layout, catalog).flat(), [layout, catalog]);
   if (!analysis) return <p className="muted">Checking...</p>;
   const show = (p: Problem) => {
     const link = p.connection ?? p.wire;
@@ -131,6 +174,18 @@ function Problems() {
   return (
     <Panel title="Checks" Icon={ListChecks}><div aria-live="polite">
       {analysis.problems.length ? <>{list('error', 'problem')}{list('warning', 'open item')}</> : <p className="ok">{layout.parts.length ? 'No problems found.' : 'Nothing placed yet.'}</p>}
+      {over.length > 0 && <div className="loops">
+        <p>{over.length === 1 ? 'A valve sends' : `${over.length} valves send`} more through the output than it can carry. The bypass can carry it, so the two could be swapped. That needs quantum piping.</p>
+        <div className="row"><button onClick={() => { select(over); zoomTo(over); }}>Show</button><button onClick={() => usePlanner.getState().change((l) => swapOutputs(l, new Set(over)))}>Swap output and bypass</button></div>
+      </div>}
+      {half.length > 0 && <div className="loops">
+        <p>{half.length === 1 ? 'A valve splits' : `${half.length} valves split`} the flow in half. A junction does the same without a setting, in the same place.</p>
+        <div className="row"><button onClick={() => { const ids = half.map((h) => h.valve.id); select(ids); zoomTo(ids); }}>Show</button><button onClick={() => usePlanner.getState().change((l) => swapHalves(l, catalog, newId).layout)}>Use junctions</button></div>
+      </div>}
+      {loops.length > 0 && <div className="loops">
+        <p>{loops.length === 1 ? 'A pipe leads' : `${loops.length} pipes lead`} from a machine back to itself. With quantum piping you can connect the two ends directly.</p>
+        <div className="row"><button onClick={() => { const ids = loops.map((c) => c.from.part); select(ids); zoomTo(ids); }}>Show</button><button onClick={() => usePlanner.getState().change((l) => connectSelf(l, catalog, newId).layout)}>Connect directly</button></div>
+      </div>}
     </div></Panel>
   );
 }

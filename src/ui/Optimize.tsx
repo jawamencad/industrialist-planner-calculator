@@ -3,7 +3,6 @@ import type { Goal, Together } from '../generate/score';
 import { applyOptimize, startOptimize, stopOptimize, useOptimize } from '../state/optimize';
 import { usePlanner } from '../state/store';
 import { money } from './labels';
-import { Switch } from './Switch';
 
 const TOGETHER: [Together, string, string][] = [
   ['off', 'Anywhere', 'Machines stand wherever they save the most.'],
@@ -49,8 +48,12 @@ export function Optimize() {
             {EFFORT.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select>
         </label>
-        <Switch label="Valves" title="Divides what machines share evenly" options={[['off', 'Off'], ['on', 'On']]} value={even ? 'on' : 'off'} onChange={(v) => { if (!running) useOptimize.setState({ even: v === 'on' }); }} />
-        <p className="muted">{even ? 'Each machine on a shared pipe gets a valve ($5,000) that sends it exactly what it needs. The last one takes the rest. This needs more space. The build guide gives the setting of each valve. Assumed: a valve for items sends at most 60/s to its sides together.' : 'Shared pipes have no valves. Switch on to divide evenly.'}</p>
+        <label>Even split
+          <select value={even || 'off'} disabled={running} onChange={(e) => { const v = e.target.value; useOptimize.setState({ even: v === 'junctions' || v === 'valves' ? v : false }); e.currentTarget.blur(); }}>
+            <option value="off">Off</option><option value="junctions">Junctions first</option><option value="valves">Valves, junctions for halves</option>
+          </select>
+        </label>
+        <p className="muted">{even === 'junctions' ? 'Pipes split into equal parts with junctions and 4-way pipes where the number of machines can be divided by 2 and 3. Where it cannot, each machine gets a valve, except where that would only split in half.' : even ? 'Each machine on a shared pipe gets a valve ($5,000) that sends it exactly what it needs. The last one takes the rest. Where a valve would only split in half, a junction takes its place.' : 'Machines hang on shared pipes one after the other, and nothing divides evenly.'}{even && ' The build guide gives the setting of each valve. A valve for items sends at most 60/s straight on and 120/s to its side. Fluids get 120/s both ways.'}</p>
         <div className="row">
           {running ? <button onClick={stopOptimize}>Stop</button> : <button className={best ? undefined : 'primary'} onClick={() => startOptimize(phase !== 'idle')} title={phase === 'idle' ? undefined : 'Tries other arrangements, from the layout on the grid'}>{phase === 'idle' ? 'Start' : 'Try again'}</button>}
           {best && <button className="primary" onClick={applyOptimize}>{running ? 'Stop and apply' : 'Apply'}</button>}

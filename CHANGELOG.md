@@ -1,0 +1,70 @@
+# Changelog
+
+## 0.2 (29 December 2026)
+
+Apart from the visit counter, all changes are in the planner. The calculator works as before.
+
+### Added
+
+**Piping by hand**
+- **Pipe** tool (C), next to Wire, in place of Connect. It works like piping in the game:
+  - Drag from one node to another to connect them, or click one and then the other.
+  - Draw the same connection again to delete it, or the other way round to reverse it.
+  - Drag an arrow near one of its ends to move that end, and right click it to remove it.
+- Valves show three nodes, as in the game: input, bypass and output.
+- Select a pipe piece to see everything it connects to, with a button to disconnect each one.
+- Buttons for a whole pipe: **Select all**, **Lay again** and **Remove pipe**. Pipes that cross it stay whole.
+- A button that swaps the output and bypass of a valve.
+
+**Build guide**
+- Choose the corner of your ground to start from. All positions are then counted from that corner.
+- Everything that isn't part of the current step is faded.
+
+**Optimize**
+- **Even split** replaces the Valves switch. It can split with junctions and 4-way pipes first, or with valves.
+- With quantum piping, a machine that feeds itself, such as a Boiler, is connected directly instead of with a pipe around it.
+  Generate does this too.
+- With quantum piping, a valve can send the larger share through its bypass, so no second valve is needed in front of it.
+- With clipping, Blast Furnaces can overlap by 1 tile side by side.
+
+**Checks**
+- One-click fixes for existing layouts: use junctions in place of valves that only split in half, connect a machine directly to
+  itself, and swap output and bypass where a valve sends too much through its output.
+
+**Site**
+- The site now has a version number, shown in Help.
+- A visit counter next to Help. It uses GoatCounter, without cookies. Your designs are never sent.
+
+### Changed
+
+- The build guide follows the production line: some machines, the machines nearby that they feed, then the pipes between them.
+  Valves come with their pipe. Each step for machines says where they go, measured from one that already stands.
+- The build guide keeps your step, and the grid keeps its view, while you look at the calculator.
+- Optimize uses junctions instead of valves that only split in half.
+- Rows of machines with valves are packed more tightly, most of all with quantum piping.
+- Optimize is faster on large designs when the goal is the smallest area. One large test design went from about 340 to 100 seconds
+  for each search.
+- Up close, arrows, wires and highlights stay thin, nodes stay visible, and the information box moves to a corner.
+- Valve settings are worded as in the game, for example "Set its bypass to 70/s (7/8)".
+
+### Fixed
+
+- **Item valves had their two limits the wrong way round.** The bypass carries up to 120/s and the output up to 60/s.
+- **Plastic Refinery:** the output was one tile off.
+- **Plastic Production Facility:** both inputs were one tile off.
+- Pipes that only pass each other, for example at an intersection, were sometimes connected by Auto-connect or Join ends. They were then
+  highlighted as one pipe, even with different products in them.
+- Machines that need more MV power than one line can carry now get several lines.
+- The checker no longer reports an error when the soft edge of a machine lies on a pipe, with clipping on.
+
+### When you open an older design
+
+- Pipes at the corrected ends of the two plastic machines are moved to fit, and wrong connections between passing pipes are removed.
+  A message says what was changed.
+- Item valves that send more than 60/s through their output now show as a problem. With quantum piping on, Checks can often fix them with
+  **Swap output and bypass**.
+- If you already built a Plastic Refinery or Plastic Production Facility from an older layout, check its pipes in the game.
+
+## 0.1 (29 December 2026)
+
+The first public release: the calculator with V1.0 and V1.1, and the experimental 2D planner.

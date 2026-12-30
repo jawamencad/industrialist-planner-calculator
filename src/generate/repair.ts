@@ -33,10 +33,63 @@ export function repair(before: Layout, moved: Layout, ids: ReadonlySet<string>, 
   return { layout: power.layout, rerouted: pipes.count, rewired: power.count, report: [...pipes.report, ...power.report] };
 }
 
-function rerouteAfter(before: Layout, moved: Layout, ids: ReadonlySet<string>, catalog: Catalog, isPiece: (p: PlacedPart) => boolean, id: (prefix: string) => string): { layout: Layout; count: number; report: Report[] } {
+/** Lays the pipes again that led to ends of these machines as they were in `was`, and that miss them now. */
+export function reconnect(layout: Layout, ids: ReadonlySet<string>, catalog: Catalog, was: Catalog, id: (prefix: string) => string): { layout: Layout; count: number } {
+  return rerouteAfter(layout, layout, ids, catalog, (p) => catalog.get(p.partId)?.kind === 'pipe' && PIECE.test(p.partId), id, was);
+}
+
+/** Takes out the pipes that begin where these connections begin, and puts the connections in their place. */
+export function relink(layout: Layout, links: Connection[], catalog: Catalog, id: (prefix: string) => string): Layout {
+  const { layout: next } = rerouteAfter(layout, layout, new Set(), catalog, (p) => catalog.get(p.partId)?.kind === 'pipe' && PIECE.test(p.partId), id, undefined, new Set(links.map((c) => refKey(c.from))));
+  return next === layout ? layout : { ...next, connections: [...next.connections, ...links] };
+}
+
+/** One pipe that runs through a piece: from machine or valve to machine or valve. An intersection has two. */
+export interface PipeRun { /** Piece and lane, for `editPipe`. */ lane: string; product: string | null; parts: string[] }
+
+export function pipesAt(layout: Layout, catalog: Catalog, part: string): PipeRun[] {
+  const parts = new Map(layout.parts.map((p) => [p.id, p])), own = parts.get(part), def = own && catalog.get(own.partId);
+  if (!def || def.kind !== 'pipe' || !PIECE.test(def.id)) return [];
+  const laneOf = (r: PortRef): string | null => {
+    const p = parts.get(r.part), d = p && catalog.get(p.partId), port = d && findPort(d, r.port);
+    return !d || d.kind !== 'pipe' || !PIECE.test(d.id) ? null : `${r.part}|${d.joinedLanes || port?.type !== 'product' ? '' : (port.lane ?? '')}`;
+  };
+  const next = new Map<string, Connection[]>();
+  for (const c of layout.connections) for (const k of new Set([laneOf(c.from), laneOf(c.to)])) if (k) { const l = next.get(k); if (l) l.push(c); else next.set(k, [c]); }
+  return [...new Set(def.ports.map((p) => laneOf({ part, port: p.id })!))].map((lane) => {
+    const seen = new Set([lane]);
+    let product: string | null = null;
+    for (const k of seen) for (const c of next.get(k) ?? []) { product ??= c.productId ?? null; for (const n of [laneOf(c.from), laneOf(c.to)]) if (n) seen.add(n); }
+    return { lane, product, parts: [...new Set([...seen].map((k) => k.slice(0, k.lastIndexOf('|'))))] };
+  });
+}
+
+/**
+ * Lays one pipe again, or takes it out. Pipes that cross it stay as they are. Pieces that are not connected
+ * to anything only give way when there is no other way, and `loose` counts them.
+ */
+export function editPipe(layout: Layout, catalog: Catalog, lane: string, way: 'again' | 'remove', id: (prefix: string) => string): { layout: Layout; report: Report[]; loose: number } {
+  const edit = (from: Layout) => rerouteAfter(from, from, new Set(), catalog, (p) => catalog.get(p.partId)?.kind === 'pipe' && PIECE.test(p.partId), id, undefined, undefined, { lane, drop: way === 'remove' });
+  // A pipe that cannot be laid is better left where it was.
+  const { layout: next, report } = edit(layout);
+  if (!report.length) return { layout: next, report, loose: 0 };
+  const fixed = lockedParts(layout, catalog), used = new Set([...layout.connections.flatMap((c) => [c.from.part, c.to.part]), ...(layout.outside ?? []).map((o) => o.at.part), lane.slice(0, lane.lastIndexOf('|'))]);
+  const spots = new Map<string, PlacedPart>(), tiles = (p: PlacedPart) => tilesOf(p, catalog.get(p.partId)!);
+  for (const p of layout.parts) if (!used.has(p.id) && !fixed.has(p.id) && catalog.get(p.partId)?.kind === 'pipe' && PIECE.test(p.partId)) for (const t of tiles(p)) spots.set(`${t.x},${t.y}`, p);
+  if (!spots.size) return { layout, report, loose: 0 };
+  const loose = new Set(spots.values()), free = edit({ ...layout, parts: layout.parts.filter((p) => !loose.has(p)) });
+  if (free.report.length) return { layout, report, loose: 0 };
+  // Whatever hangs together with a piece in the way goes with it. The rest comes back.
+  const old = new Set(layout.parts), gone = new Set<PlacedPart>();
+  for (const p of free.layout.parts) if (!old.has(p) && catalog.has(p.partId)) for (const t of tiles(p)) { const hit = spots.get(`${t.x},${t.y}`); if (hit) gone.add(hit); }
+  for (const p of gone) for (const t of tiles(p)) for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]] as const) { const hit = spots.get(`${t.x + dx},${t.y + dy}`); if (hit) gone.add(hit); }
+  return { layout: { ...free.layout, parts: [...free.layout.parts, ...[...loose].filter((p) => !gone.has(p))] }, report: [], loose: gone.size };
+}
+
+function rerouteAfter(before: Layout, moved: Layout, ids: ReadonlySet<string>, catalog: Catalog, isPiece: (p: PlacedPart) => boolean, id: (prefix: string) => string, was?: Catalog, without?: ReadonlySet<string>, pick?: { lane: string; drop: boolean }): { layout: Layout; count: number; report: Report[] } {
   const parts = new Map(moved.parts.map((p) => [p.id, p])), old = new Map(before.parts.map((p) => [p.id, p]));
   const defOf = (p: PlacedPart) => catalog.get(p.partId)!;
-  const endOf = (map: Map<string, PlacedPart>, r: PortRef) => { const p = map.get(r.part), d = p && catalog.get(p.partId); return p && d && placedEnds(p, d).find((e) => e.port.id === r.port); };
+  const endOf = (map: Map<string, PlacedPart>, r: PortRef) => { const p = map.get(r.part), d = p && (map === old && was ? was : catalog).get(p.partId); return p && d && placedEnds(p, d).find((e) => e.port.id === r.port); };
   const meets = (map: Map<string, PlacedPart>, c: Connection) => {
     const a = endOf(map, c.from), b = endOf(map, c.to);
     if (!a || !b) return false;
@@ -71,8 +124,11 @@ function rerouteAfter(before: Layout, moved: Layout, ids: ReadonlySet<string>, c
     if (a) broken.add(root(a)); else if (b) broken.add(root(b)); else direct.push(c);
     if (a && b) broken.add(root(b));
   }
+  if (without) for (const c of moved.connections) { const b = laneOf(c.to); if (b && without.has(refKey(c.from))) broken.add(root(b)); }
+  if (pick) { join(pick.lane, pick.lane); broken.add(root(pick.lane)); }
   const under = new Set<string>();
-  for (const p of moved.parts) if (ids.has(p.id) && catalog.has(p.partId)) for (const t of tilesOf(p, defOf(p))) under.add(`${t.x},${t.y}`);
+  // What lies under a machine that did not move was meant to be there.
+  if (!was) for (const p of moved.parts) if (ids.has(p.id) && catalog.has(p.partId)) for (const t of tilesOf(p, defOf(p))) under.add(`${t.x},${t.y}`);
   const lanes = new Map<string, string[]>();
   for (const k of parent.keys()) { const p = k.slice(0, k.lastIndexOf('|')), list = lanes.get(p); if (list) list.push(k); else lanes.set(p, [k]); }
   for (const p of moved.parts) if (!ids.has(p.id) && catalog.has(p.partId) && isPiece(p) && tilesOf(p, defOf(p)).some((t) => under.has(`${t.x},${t.y}`))) for (const k of lanes.get(p.id) ?? []) broken.add(root(k));
@@ -108,6 +164,7 @@ function rerouteAfter(before: Layout, moved: Layout, ids: ReadonlySet<string>, c
     const a = laneOf(c.from), b = laneOf(c.to), net = a ? root(a) : b ? root(b) : null;
     if (!net || !broken.has(net)) continue;
     gone.add(c.id);
+    if (without || pick?.drop) continue;
     if (!a) terminalAt(net, c.from, 'in', c);
     if (!b) terminalAt(net, c.to, 'out', c);
   }
@@ -117,6 +174,7 @@ function rerouteAfter(before: Layout, moved: Layout, ids: ReadonlySet<string>, c
   for (const o of moved.outside ?? []) {
     const lane = laneOf(o.at), net = lane && root(lane);
     if (!net || !broken.has(net)) { outside.push(o); continue; }
+    if (pick?.drop) continue;
     const e = endOf(parts, o.at)!, x = Math.min(...e.tiles.map((t) => t.x)), y = Math.min(...e.tiles.map((t) => t.y)), side = SIDES.indexOf(e.side) as Dir, width = e.port.width >= 2 ? 2 : 1;
     // It stays where it is, unless something stands there now.
     const block = { x: side === 1 ? x + 1 - width : x, y: side === 2 ? y + 1 - width : y };

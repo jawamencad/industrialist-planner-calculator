@@ -19,6 +19,8 @@ export interface Terminal {
   name: string;
   /** Tiles between the end and `block`. A straight pipe runs there, and others may only cross it. */
   stem?: number;
+  /** The last tile of the stem belongs to a pipe that serves another end of the same machine. An intersection carries both there. */
+  dive?: boolean;
 }
 /** `cost` is what a place counts on top of the way there, in tiles. */
 export interface Choice { block: Point; side: Dir; cost: number }
@@ -116,6 +118,10 @@ export class Router {
   private lanes: Int32Array | null = null;
   /** Net of the stem on each tile, which stays when the net is taken out. */
   private stems: Int32Array | null = null;
+  /** Tiles in front of a machine end where a second net passes to another end of that machine: which net, and which way it runs. */
+  private readonly dives = new Map<number, { net: number; side: Dir }>();
+  /** Nets that are straight pipes between two ends and never change. */
+  private readonly bridged = new Set<number>();
   /** Ground that pipes from elsewhere should keep out of, and the nets at home there. */
   private zones: Uint16Array | null = null;
   private readonly homeIn: ReadonlySet<number>[] = [];
@@ -139,16 +145,47 @@ export class Router {
     const zones = (this.zones ??= new Uint16Array(this.w * this.h));
     for (let v = y; v < y + h; v++) for (let u = x; u < x + w; u++) if (this.inside(u, v, 1)) zones[v * this.w + u] = this.homeIn.length;
   }
+  /** Puts one tile of a pipe that never moves on the grid. Two of them may cross. */
+  private lead(stems: Int32Array, net: Net, x: number, y: number, across: boolean): boolean {
+    const i = y * this.w + x;
+    if (this.isFree(x, y)) { this.kind[i] = across ? Kind.Across : Kind.Down; this.owner[i] = net.id; this.wide[i] = 1; stems[i] = net.id; return true; }
+    if (!this.inside(x, y, 1) || stems[i]! <= 0 || stems[i] === net.id || this.kind[i] !== (across ? Kind.Down : Kind.Across)) return false;
+    this.paint(i, net, across ? Kind.Across : Kind.Down);
+    stems[i] = -1;
+    return true;
+  }
   /** Lays the straight pipe between an end and the place where its net begins. Returns false when something is there. */
   stem(net: Net, t: Terminal): boolean {
     const stems = (this.stems ??= new Int32Array(this.w * this.h));
     for (let k = 1; k <= (t.stem ?? 0); k++) {
       const x = t.block!.x + DX[t.side]! * k, y = t.block!.y + DY[t.side]! * k, i = y * this.w + x;
-      if (!this.isFree(x, y)) return false;
-      this.kind[i] = t.side % 2 ? Kind.Across : Kind.Down; this.owner[i] = net.id; this.wide[i] = 1; stems[i] = net.id;
+      if (t.dive && k === t.stem) { if (!this.isFree(x, y)) return false; this.dives.set(i, { net: net.id, side: t.side }); continue; }
+      if (!this.lead(stems, net, x, y, t.side % 2 === 1)) return false;
     }
     return true;
   }
+  /** Lays a whole net as one straight pipe from one end to another. Others may only cross it. Returns false when something is there. */
+  bridge(net: Net, from: Terminal, to: Terminal, length: number, dive: boolean): boolean {
+    const stems = (this.stems ??= new Int32Array(this.w * this.h)), side = to.side, { x, y } = from.block!, amount = net.edges.reduce((s, e) => s + e.amount, 0);
+    for (let k = 0; k < length; k++) {
+      const u = x + DX[side]! * k, v = y + DY[side]! * k, i = v * this.w + u;
+      if (dive && k === length - 1) { if (!this.isFree(u, v)) return false; this.dives.set(i, { net: net.id, side }); continue; }
+      if (!this.lead(stems, net, u, v, side % 2 === 1)) return false;
+    }
+    const first: TreeNode = { x, y, sides: [null, null, null, null] }, last: TreeNode = length > 1 ? { x: x + DX[side]! * (length - 1), y: y + DY[side]! * (length - 1), sides: [null, null, null, null] } : first;
+    const tree: Tree = { nodes: new Map([[y * this.w + x, first], [last.y * this.w + last.x, last]]), segments: new Set(), at: new Map([[from.key, first], [to.key, last]]) };
+    first.sides[back(side)] = { terminal: from.key, flow: amount };
+    last.sides[side] = { terminal: to.key, flow: -amount };
+    if (first !== last) {
+      const segment: Segment = { a: first, b: last, dir: side, length: length - 1 };
+      first.sides[side] = { segment, flow: -amount }; last.sides[back(side)] = { segment, flow: amount };
+      tree.segments.add(segment);
+    }
+    this.trees.set(net.id, tree); this.bridged.add(net.id);
+    return true;
+  }
+  /** The net that passes to another end of the machine here, if there is one. */
+  diveAt(x: number, y: number) { return this.dives.get(y * this.w + x); }
   /** Joins the stems to their nets, once all routes are final. */
   joinStems(nets: Net[]) {
     for (const net of nets) for (const t of net.terminals.values()) {
@@ -168,6 +205,7 @@ export class Router {
 
   /** Keeps the place in front of a pipe end for its own net. */
   private keep(net: Net) {
+    if (this.bridged.has(net.id)) return;
     for (const t of net.terminals.values()) {
       if (!t.block) continue;
       for (const i of this.tiles(t.block.x, t.block.y, net.width)) if (!this.kept[i] && !this.blocked[i]) { this.kept[i] = net.id; const h = this.homes.get(net.id); if (h) h.push(i); else this.homes.set(net.id, [i]); }
@@ -387,23 +425,23 @@ export class Router {
 
   /** The cheapest path from a terminal to one of the joins, as corner points. */
   private search(net: Net, start: Terminal, joins: Map<number, number>, mayPush: boolean): Route | null {
-    const { w, heap, lanes, stems, zones, homeIn } = this, size = net.width, round = ++this.round;
+    const { w, h, heap, lanes, stems, zones, homeIn, blocked, kept, kind, history, seen, done, cost: costs, from: origin } = this, size = net.width, round = ++this.round;
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const j of joins.keys()) { const x = j % w, y = (j - x) / w; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
     const guess = (x: number, y: number) => Math.max(0, x0 - x, x - x1) + Math.max(0, y0 - y, y - y1);
     heap.clear();
     const push = (x: number, y: number, dir: number, cost: number, from: number) => {
       const s = (y * w + x) * 4 + dir;
-      if (this.seen[s] === round && this.cost[s]! <= cost) return;
-      this.seen[s] = round; this.cost[s] = cost; this.from[s] = from;
+      if (seen[s] === round && costs[s]! <= cost) return;
+      seen[s] = round; costs[s] = cost; origin[s] = from;
       heap.push(cost + 1.6 * guess(x, y), s);
     };
     // A busy network that runs past its own machine ends could block them.
     const busy = net.edges.reduce((sum, e) => sum + e.amount, 0) > CAPACITY[size] ? 8 : 0;
     // The price of standing on a tile, or -1 when that is impossible.
     const price = (i: number): number => {
-      if (this.blocked[i] || (this.kept[i] && this.kept[i] !== net.id) || (this.avoid.size && this.avoid.has(i))) return -1;
-      if (!this.kind[i]) return 1 + this.history[i]! + (this.kept[i] ? busy : 0) + (lanes?.[i] ? (lanes[i] === net.id ? -0.6 : 3) : 0) + (zones?.[i] && !homeIn[zones[i] - 1]!.has(net.id) ? 8 : 0);
+      if (blocked[i] || (kept[i] && kept[i] !== net.id) || (this.avoid.size && this.avoid.has(i))) return -1;
+      if (!kind[i]) return 1 + history[i]! + (kept[i] ? busy : 0) + (lanes?.[i] ? (lanes[i] === net.id ? -0.6 : 3) : 0) + (zones?.[i] && !homeIn[zones[i] - 1]!.has(net.id) ? 8 : 0);
       if (stems?.[i]) return -1;
       if (this.canShare(net, i)) return 1 + this.sharing + this.history[i]!;
       if (this.owner[i] === net.id || this.under[i] === net.id || !mayPush || this.owner[i]! < 0 || this.under[i]! < 0) return -1;
@@ -415,12 +453,13 @@ export class Router {
     const top = !sy ? 0 : Math.min(y0, ...sy) - REACH, low = !sy ? this.h : Math.max(y1, ...sy) + REACH;
     const area = (x: number, y: number): number => {
       if (x < left || x > right || y < top || y > low || !this.inside(x, y, size)) return -1;
+      if (size === 1) return price(y * w + x);
       let sum = 0;
       for (let v = y; v < y + size; v++) for (let u = x; u < x + size; u++) { const p = price(v * w + u); if (p < 0) return -1; sum += p; }
       return sum / (size * size);
     };
     const crossable = (x: number, y: number, dir: number): boolean => {
-      if (!this.inside(x, y, size)) return false;
+      if (x < 0 || y < 0 || x + size > w || y + size > h || !kind[y * w + x]) return false;
       const want = dir % 2 ? Kind.Down : Kind.Across, first = this.owner[y * w + x];
       if (!first) return false;
       for (let v = y; v < y + size; v++) for (let u = x; u < x + size; u++) { const i = v * w + u; if (this.kind[i] !== want || this.owner[i] !== first || this.wide[i] !== size) return false; }
@@ -445,9 +484,9 @@ export class Router {
     }
     while (heap.size) {
       const s = heap.pop();
-      if (this.done[s] === round) continue;
-      this.done[s] = round;
-      const dir = s % 4, pos = (s - dir) / 4, x = pos % w, y = (pos - x) / w, cost = this.cost[s]!;
+      if (done[s] === round) continue;
+      done[s] = round;
+      const dir = s % 4, pos = (s - dir) / 4, x = pos % w, y = (pos - x) / w, cost = costs[s]!;
       const joined = joins.get(pos);
       // Reached by the step below, which already checked the side.
       if (joined !== undefined) return this.trace(net, s);
@@ -579,7 +618,7 @@ export class Router {
     this.trees.delete(id);
     for (const i of this.homes.get(id) ?? []) if (!this.kept[i]) this.kept[i] = id;
     const clear = (i: number) => {
-      if (this.stems?.[i] === id) return;
+      if (this.stems?.[i] === id || this.stems?.[i] === -1) return;
       if (this.kind[i] === Kind.Cross) {
         if (this.owner[i] === id) { this.owner[i] = this.under[i]!; this.kind[i] = Kind.Down; } else if (this.under[i] === id) this.kind[i] = Kind.Across; else return;
         this.under[i] = 0;
@@ -619,7 +658,7 @@ export class Router {
     this.history.fill(0);
     for (let pass = 0; pass < passes; pass++) {
       let gained = false;
-      const order = nets.filter((n) => this.trees.has(n.id) && !this.failed.has(n.id)).map((n) => ({ n, was: this.weigh(n) })).sort((a, b) => b.was - a.was || a.n.id - b.n.id);
+      const order = nets.filter((n) => this.trees.has(n.id) && !this.bridged.has(n.id) && !this.failed.has(n.id)).map((n) => ({ n, was: this.weigh(n) })).sort((a, b) => b.was - a.was || a.n.id - b.n.id);
       for (const { n } of order) {
         const was = this.weigh(n), tree = this.trees.get(n.id)!, ends = [...n.terminals.values()].map((t) => ({ t, block: t.block, side: t.side }));
         this.remove(n.id);
@@ -641,7 +680,7 @@ export class Router {
   }
 
   /** Whether an intersection stands here, for a crossing or a shared tile. */
-  isCrossing(x: number, y: number) { const k = this.kind[y * this.w + x]; return k === Kind.Cross || k === Kind.Shared; }
+  isCrossing(x: number, y: number) { const i = y * this.w + x, k = this.kind[i]; return k === Kind.Cross || k === Kind.Shared || this.dives.has(i); }
   /** Marks a pipe that stays where it is. Others may cross its straight parts. */
   fix(id: number, x: number, y: number, across: boolean | null, size: number) {
     const i = y * this.w + x;

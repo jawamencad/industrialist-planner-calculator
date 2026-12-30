@@ -1,6 +1,7 @@
 import type { PartDef, PlacedPart, ProductType, Rotation } from '../engine/types';
 import type { Cluster, NetEnd, Netlist, NetPlan } from './netlist';
-import type { Lane, Turned } from './rows';
+import type { Hop, Lane, Turned } from './rows';
+import { RULES } from '../engine/rules';
 
 type Catalog = ReadonlyMap<string, PartDef>;
 /** Valves that the optimizer placed. Those that the user placed keep their own ids and are never removed. */
@@ -35,26 +36,44 @@ export interface Divided {
 /**
  * Puts a valve in front of each machine on a shared pipe. Each valve sends its machine exactly what
  * it needs and leads the rest on to the next one. The last machine gets what is left, without a valve.
+ * Straight on, a valve carries less than to its side. When the first one would have to send on too
+ * much, another valve in front divides the machines into two such rows. With `swap`, none is needed:
+ * those valves get their outputs swapped afterwards, so the rest takes the bypass.
  * `order` lists the machines as they stand along the pipe.
  */
-export function divide(nets: NetPlan[], order: ReadonlyMap<string, number>, catalog: Catalog, taken: ReadonlySet<string>): Divided {
+export function divide(nets: NetPlan[], order: ReadonlyMap<string, number>, catalog: Catalog, taken: ReadonlySet<string>, swap = false): Divided {
   const valves = new Map<string, PlacedPart>(), out: NetPlan[] = [];
   let count = 0;
   for (const n of nets) {
-    const def = catalog.get(PART[n.type]), limit = def?.lanes?.side ?? 0, takers = n.ends.filter((e) => e.way === 'out' && e.ref), givers = new Set(n.ends.flatMap((e) => (e.way === 'in' && e.ref ? [e.ref.part] : [])));
+    const def = catalog.get(PART[n.type]), side = def?.lanes?.side ?? 0, straight = def?.lanes?.straight ?? 0, takers = n.ends.filter((e) => e.way === 'out' && e.ref), givers = new Set(n.ends.flatMap((e) => (e.way === 'in' && e.ref ? [e.ref.part] : [])));
     const total = n.ends.reduce((s, e) => s + (e.way === 'out' ? e.amount : 0), 0);
-    if (!def || !n.known || n.width > 1 || takers.length < 2 || total > def.lanes!.main! + 1e-6 || takers.some((e) => e.amount <= 1e-6 || e.amount > limit + 1e-6 || givers.has(e.ref!.part))) { out.push(n); continue; }
+    if (!def || !n.known || n.width > 1 || takers.length < 2 || total > def.lanes!.main! + 1e-6 || takers.some((e) => e.amount <= 1e-6 || e.amount > side + 1e-6 || givers.has(e.ref!.part))) { out.push(n); continue; }
     takers.sort((a, b) => order.get(a.ref!.part)! - order.get(b.ref!.part)! || (a.key < b.key ? -1 : 1));
-    let feed = n.ends.filter((e) => e.way === 'in'), left = total;
-    for (const e of takers.slice(0, -1)) {
+    const valve = (key: string) => {
       while (taken.has(`even${++count}`));
-      const id = `even${count}`, end = (port: string, way: NetEnd['way'], amount: number): NetEnd => ({ key: `${id}|${port}`, ref: { part: id, port }, way, name: def.name, amount });
-      valves.set(e.key, { id, partId: def.id, x: 0, y: 0, rotation: 0 });
-      out.push({ ...n, ends: [...feed, end('in', 'out', left)] }, { ...n, ends: [end('side_a', 'in', e.amount), e] });
-      left -= e.amount;
-      feed = [end('out', 'in', left)];
-    }
-    out.push({ ...n, ends: [...feed, takers.at(-1)!, ...n.ends.filter((e) => e.way === 'out' && !e.ref)] });
+      const id = `even${count}`;
+      valves.set(key, { id, partId: def.id, x: 0, y: 0, rotation: 0 });
+      return (port: string, way: NetEnd['way'], amount: number): NetEnd => ({ key: `${id}|${port}`, ref: { part: id, port }, way, name: def.name, amount });
+    };
+    const chain = (feed: NetEnd[], own: NetEnd[], left: number, rest: NetEnd[]) => {
+      for (const e of own.slice(0, -1)) {
+        const end = valve(e.key);
+        out.push({ ...n, ends: [...feed, end('in', 'out', left)] }, { ...n, ends: [end('side_a', 'in', e.amount), e] });
+        left -= e.amount;
+        feed = [end('out', 'in', left)];
+      }
+      out.push({ ...n, ends: [...feed, ...own.slice(-1), ...rest] });
+    };
+    const feed = n.ends.filter((e) => e.way === 'in'), rest = n.ends.filter((e) => e.way === 'out' && !e.ref);
+    // As many machines as fit go straight on, the others to the side. The first of those did not fit,
+    // so what is left after it does.
+    let first = 0, sum = 0;
+    if (!swap && total - takers[0]!.amount > straight + 1e-6) while (first < takers.length && sum + takers[first]!.amount <= straight + 1e-6) sum += takers[first++]!.amount;
+    if (!first) { chain(feed, takers, total, rest); continue; }
+    const next = (takers[first] ?? takers[0]!).ref!, end = valve(`${next.part}|front ${next.port}`);
+    out.push({ ...n, ends: [...feed, end('in', 'out', total)] });
+    chain([end('out', 'in', sum)], takers.slice(0, first), sum, []);
+    chain([end('side_a', 'in', total - sum)], takers.slice(first), total - sum, rest);
   }
   return { nets: out, valves };
 }
@@ -175,5 +194,144 @@ export function standDivided(machines: PlacedPart[], t: Turned, per: number, cat
   return {
     parts: parts.map((p) => ({ ...p, x: p.x - x0, y: p.y - y0 })), fixed: false, swap,
     rows: { lanes: lanes.map((l) => ({ ...l, x: l.x - x0, y: l.y - y0 })), stems, sides: [outside((l) => l.y < y0), room, outside((l) => l.y >= y1), room] },
+  };
+}
+
+/** How one end of every machine of a row reaches its line: the row of the line, and the column in which its branch runs. */
+interface Branch { port: string; row: number; column: number; valve: boolean; /** The end in front of which it arrives, when that is not its own. */ via?: string; dive?: boolean; run?: boolean }
+interface Pattern { depth: number; down: Branch[]; up: Branch[]; shift: number }
+/** An end of the machine as seen from the aisle. */
+interface Face { port: string; pos: number; valve: boolean; input: boolean }
+
+/** Patterns found before, as many blocks ask for the same one. */
+const known = new Map<string, Pattern | null>();
+function pattern(down: Face[], up: Face[], pitch: number, quantum: boolean): Pattern | null {
+  const key = JSON.stringify([down, up, pitch, quantum]);
+  let found = known.get(key);
+  if (found === undefined) known.set(key, (found = findPattern(down, up, pitch, quantum)));
+  return found;
+}
+/** How many steps the search for a pattern may take for each depth, and how far a branch may step aside. */
+const STEPS = 60_000, ASIDE = 4;
+/**
+ * Finds the narrowest aisle between machines that look down and machines that look up, which share one
+ * line for each product. Everything repeats every `pitch` tiles. With quantum piping, a branch may
+ * arrive in front of another end of its machine: an intersection there serves both. Without it, a free
+ * row in front of the machines lets a branch step aside.
+ */
+export function findPattern(down: Face[], up: Face[], pitch: number, quantum: boolean): Pattern | null {
+  const ports = [...new Set([...down, ...up].map((f) => f.port))], mod = (v: number) => ((v % pitch) + pitch) % pitch;
+  if (ports.length > 5) return null;
+  for (let spare = 0; spare <= (up.length ? 2 : 1); spare++) for (const above of up.length ? [0, 1] : [spare]) {
+    const below = spare - above, depth = ports.length + spare;
+    if (below < 0 || below > 1) continue;
+    let best: (Pattern & { cost: number }) | null = null, steps = 0;
+    for (const order of orders(ports.map((_, i) => i))) {
+      const rowOf = new Map(order.map((i, k) => [ports[i]!, k + above])), first = above, last = above + ports.length - 1;
+      for (const shift of up.length ? Array.from({ length: 2 * pitch - 1 }, (_, k) => k - pitch + 1) : [0]) {
+        // What stands on each tile: a branch or valve of its own (-1), a tile beside a valve (-2), or the joint of a line (its row + 1).
+        const cells = new Int8Array(depth * pitch), all = [...down.map((f) => ({ f, low: false })), ...up.map((f) => ({ f, low: true }))];
+        // Joints without a valve first, as the others may arrive in front of them.
+        all.sort((a, b) => Number(a.f.valve) - Number(b.f.valve));
+        const made: { b: Branch; low: boolean }[] = [];
+        const put = (k: number, cost: number) => {
+          if ((best && cost >= best.cost) || ++steps > STEPS) return;
+          if (k === all.length) { best = { depth, down: made.filter((m) => !m.low).map((m) => m.b), up: made.filter((m) => m.low).map((m) => m.b), shift, cost }; return; }
+          const { f, low } = all[k]!, row = rowOf.get(f.port)!, own = (low ? shift : 0) + f.pos, near = low ? last : first, edge = low ? depth - 1 : 0, spareHere = low ? below : above;
+          const ways: { column: number; via?: string; dive?: boolean; run?: boolean; cost: number }[] = [{ column: own, cost: 0 }];
+          if (quantum && f.input) for (const q of (low ? up : down)) if (q !== f && Math.hypot(q.pos - f.pos, 1) <= RULES.simpleQuantumDistance.value) {
+            // The end there needs its joint right in front of the machine.
+            if (q.valve || spareHere || rowOf.get(q.port) !== near || !made.some((m) => m.low === low && m.b.port === q.port && !m.b.via)) continue;
+            ways.push({ column: (low ? shift : 0) + q.pos, via: q.port, dive: true, cost: 1 });
+          }
+          if (spareHere) for (let d = 1; d <= Math.min(ASIDE, pitch - 1); d++) ways.push({ column: own - d, run: true, cost: d }, { column: own + d, run: true, cost: d });
+          for (const w of ways) {
+            const c = w.column, span = low ? depth - 1 - row : row;
+            // A valve needs a pipe between itself and the machine.
+            if (f.valve && span < 1) continue;
+            // Along a line, machines above and below take turns, as the valves follow each other in that order.
+            if (f.valve) { const other = made.find((m) => m.b.port === f.port && m.low !== low); if (other) { const ahead = low ? c - other.b.column : other.b.column - c; if (ahead < 4 || ahead > pitch - 4) continue; } }
+            const marks: [number, number][] = [];
+            const mark = (r: number, x: number, v: number, okay: (was: number) => boolean) => { const i = r * pitch + mod(x), was = cells[i]!; if (was !== 0 && !okay(was)) return false; marks.push([i, was]); if (was === 0 || v !== -2) cells[i] = v; return true; };
+            let fits = true;
+            if (f.valve) { for (let x = c - 1; x <= c + 1 && fits; x++) fits = mark(row, x, -1, () => false); for (const x of [c - 2, c + 2]) fits &&= mark(row, x, -2, (was) => was === -2); } else fits = mark(row, c, row + 1, (was) => was === row + 1);
+            for (let s = 1; s <= span && fits; s++) { const r = low ? row + s : row - s; fits = r === edge && w.run ? true : r === edge && w.dive ? mark(r, c, -1, (was) => was === r + 1) : mark(r, c, -1, () => false); }
+            if (w.run) for (let x = Math.min(c, own); x <= Math.max(c, own) && fits; x++) fits = mark(edge, x, -1, () => false);
+            if (fits) { made.push({ low, b: { port: f.port, row, column: c, valve: f.valve, ...(w.via ? { via: w.via, dive: !!w.dive } : {}), ...(w.run ? { run: true } : {}) } }); put(k + 1, cost + w.cost + 0.1 * span); made.pop(); }
+            for (const [i, was] of marks.reverse()) cells[i] = was;
+          }
+        };
+        put(0, 0.01 * Math.abs(shift));
+      }
+    }
+    if (best) return best;
+  }
+  return null;
+}
+
+/**
+ * Rows of machines whose ends are all on one side, with the shared pipes and their valves in narrow
+ * aisles: with machines on one side of each aisle, and with machines on both sides. The aisles are
+ * passed in turn, there and back, and every second one is turned around.
+ */
+export function standFacing(machines: PlacedPart[], t: Turned, u: Turned, def: PartDef, per: number, catalog: Catalog, valves: ReadonlyMap<string, PlacedPart>, netAt: (p: PlacedPart, port: string) => number, quantum: boolean, least: number): Cluster[] {
+  if (t.at[0]!.length || t.at[1]!.length || t.at[3]!.length) return [];
+  const has = new Set(machines.flatMap((p) => t.at[2]!.filter((e) => valves.has(`${p.id}|${e.port}`)).map((e) => e.port))), out: Cluster[] = [];
+  const input = (port: string) => { const q = def.ports.find((x) => x.id === port); return q?.type === 'product' && q.direction === 'input'; };
+  const faces = (x: Turned, side: 0 | 2) => x.at[side]!.map((e): Face => ({ port: e.port, pos: e.pos, valve: has.has(e.port), input: input(e.port) }));
+  for (const both of [false, true]) for (let pitch = least; pitch <= t.w + 2; pitch++) {
+    const size = both ? 2 * per : per, found = pattern(faces(t, 2), both ? faces(u, 0) : [], pitch, quantum);
+    if (!found || (both && machines.length < 3)) continue;
+    const made = facing(machines, t, u, size, both, pitch, found, catalog, valves, netAt);
+    if (made) out.push(made);
+    break;
+  }
+  return out;
+}
+
+function facing(machines: PlacedPart[], t: Turned, u: Turned, size: number, both: boolean, pitch: number, { depth, down, up, shift }: Pattern, catalog: Catalog, valves: ReadonlyMap<string, PlacedPart>, netAt: (p: PlacedPart, port: string) => number): Cluster | null {
+  const parts: PlacedPart[] = [], lanes: Lane[] = [], swap = new Map<string, string>(), stems = new Map<string, number>(), hops = new Map<string, Hop>(), bridges = new Map<string, number>();
+  const tall = t.h + depth + (both ? u.h : 0), aisles = Math.ceil(machines.length / size);
+  let most = 0;
+  // All aisles are as wide as a full one, so that they line up when they are turned around.
+  const full = Math.ceil(Math.min(size, machines.length) / (both ? 2 : 1)), left = Math.min(0, both ? shift : 0), wide = Math.max((full - 1) * pitch + t.w, both ? (full - 1) * pitch + shift + u.w : 0) - left;
+  for (let a = 0; a < aisles; a++) {
+    const turned = a % 2 === 1, y0 = a * tall;
+    /** Puts a rectangle of the aisle where it belongs, turned around in every second one. */
+    const at = (x: number, y: number, w: number, h: number) => (turned ? { x: wide - (x - left) - w, y: y0 + tall - y - h } : { x: x - left, y: y0 + y });
+    const lines = new Map<string, Map<number, { key: string; a: number; b: number }>>();
+    for (const [i, p] of machines.slice(a * size, (a + 1) * size).entries()) {
+      const low = both && i % 2 === 1, k = both ? i >> 1 : i, x = k * pitch + (low ? shift : 0), shape = low ? u : t, box = at(x, low ? t.h + depth : 0, shape.w, shape.h), final = low === turned ? t : u;
+      parts.push({ ...p, x: box.x - final.dx, y: box.y - final.dy, rotation: final.rotation });
+      for (const b of low ? up : down) {
+        const key = `${p.id}|${b.port}`, valve = valves.get(key), c = k * pitch + b.column, span = low ? depth - 1 - b.row : b.row, net = netAt(p, b.port);
+        const all = lines.get(b.port) ?? new Map<number, { key: string; a: number; b: number }>(), line = all.get(net);
+        lines.set(b.port, all);
+        if (line) { line.a = Math.min(line.a, c); line.b = Math.max(line.b, c); } else all.set(net, { key, a: c, b: c });
+        // The valves pass things on from left to right, so a second network could not get in between.
+        if (all.size > (valves.size && b.valve ? 1 : 2)) return null;
+        const own = (low ? shift : 0) + k * pitch + shape.at[low ? 0 : 2]!.find((e) => e.port === b.port)!.pos;
+        if (b.run) { const r = at(Math.min(own, c), t.h + (low ? depth - 1 : 0), Math.abs(own - c) + 1, 1); lanes.push({ key, x: r.x, y: r.y, length: Math.abs(own - c) + 1, across: true }); }
+        if (b.via) hops.set(key, { via: b.via, dive: !!b.dive });
+        if (valve) {
+          const v = at(c - 1, t.h + b.row, 3, 1), end = `${valve.id}|side_a`;
+          parts.push({ ...valve, x: v.x, y: v.y, rotation: (turned ? 2 : 0) as Rotation });
+          if (low) swap.set(end, 'side_b');
+          if (b.run) stems.set(end, span - 1); else bridges.set(end, span);
+        } else if (!b.run) stems.set(key, span);
+      }
+    }
+    for (const [port, all] of lines) {
+      const branch = [...down, ...up].find((b) => b.port === port)!;
+      if (branch.valve) continue;
+      for (const l of all.values()) { const r = at(l.a, t.h + branch.row, l.b - l.a + 1, 1); lanes.push({ key: l.key, x: r.x, y: r.y, length: l.b - l.a + 1, across: true }); }
+    }
+    most = Math.max(most, lines.size);
+  }
+  const boxes = parts.map((p) => ({ p, d: catalog.get(p.partId)! })), x0 = Math.min(...parts.map((p) => p.x)), y0 = Math.min(...parts.map((p) => p.y)), y1 = Math.max(...boxes.map(({ p, d }) => p.y + (p.rotation % 2 ? d.size.x : d.size.y)));
+  const outside = (test: (l: Lane) => boolean) => new Set(lanes.filter(test).map((l) => l.y)).size, room = Math.min(3, most);
+  return {
+    parts: parts.map((p) => ({ ...p, x: p.x - x0, y: p.y - y0 })), fixed: false, swap,
+    rows: { lanes: lanes.map((l) => ({ ...l, x: l.x - x0, y: l.y - y0 })), stems, hops, bridges, sides: [outside((l) => l.y < y0), room, outside((l) => l.y >= y1), room] },
   };
 }

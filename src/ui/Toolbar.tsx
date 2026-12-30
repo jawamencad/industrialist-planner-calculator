@@ -4,6 +4,7 @@ import { useLine } from '../state/line';
 import { usePlanner } from '../state/store';
 import { DesignsDialog } from './DesignsDialog';
 import { Help } from './Help';
+import { Visits } from './Visits';
 
 /** Choices for the current tool. They sit on top of the grid, so the grid never moves. */
 export function ToolOptions() {
@@ -53,6 +54,7 @@ export function Toolbar() {
         </div>
         <span className="space" />
         {s.view === 'calculator' && <button aria-pressed={listing} onClick={(e) => { useLine.setState({ listing: !listing }); e.currentTarget.blur(); }} title="Whole machines to build, with their settings">Build list</button>}
+        <Visits />
         <button onClick={() => setDialog('help')}>Help</button>
       </div>
       {dialog === 'designs' && <DesignsDialog onClose={() => setDialog(null)} />}

@@ -47,13 +47,14 @@ const cross = (id: string, name: string, tier: number, cost: number, size: numbe
   ], { red: flow, blue: flow });
 
 const UNSURE_ROW = 'Which of the two rows the ends are on is a guess';
-const valve = (id: string, name: string, type: ProductType, output: number) =>
+// Rates from the user's screenshots: the bypass is one node for both sides together, 120/s. Straight on, items go at 60/s.
+const valve = (id: string, name: string, type: ProductType, straight: number) =>
   pipe(id, name, 3, 5000, 3, 1, [
     end('in', 0, 0, 'left', type, 'main', 1, 'input'),
-    end('out', 2, 0, 'right', type, 'main', 1, 'output'),
+    end('out', 2, 0, 'right', type, 'straight', 1, 'output'),
     end('side_a', 1, 0, 'top', type, 'side', 1, 'output'),
     end('side_b', 1, 0, 'bottom', type, 'side', 1, 'output'),
-  ], { main: 120, side: output }, { joinedLanes: true, unconfirmed: [`Assumed: the limit of ${output}/s counts for both side ends together. The wiki does not say whether each has its own`] });
+  ], { main: 120, straight, side: 120 }, { joinedLanes: true });
 const overflow = (id: string, name: string, type: ProductType) =>
   pipe(id, name, 3, 1000, 2, 1, [
     end('in', 0, 0, 'left', type, 'main', 1, 'input'),

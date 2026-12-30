@@ -98,10 +98,88 @@ export const sameRef = (a: PortRef, b: PortRef) => a.part === b.part && a.port =
 export const sameLink = (l: { from: PortRef; to: PortRef }, a: PortRef, b: PortRef) =>
   (sameRef(l.from, a) && sameRef(l.to, b)) || (sameRef(l.from, b) && sameRef(l.to, a));
 
+const VALVE = /_valve_control$/;
+/** Lets a valve send to its bypass what went straight on, and the other way round. The bypass of an item valve carries twice as much. */
+export function swapOutputs(layout: Layout, ids: ReadonlySet<string>): Layout {
+  const valves = new Set(layout.parts.filter((p) => ids.has(p.id) && VALVE.test(p.partId)).map((p) => p.id)), side = new Map(layout.connections.flatMap((c) => (valves.has(c.from.part) && c.from.port.startsWith('side_') ? [[c.from.part, c.from.port] as const] : [])));
+  if (!layout.connections.some((c) => valves.has(c.from.part))) return layout;
+  return { ...layout, connections: layout.connections.map((c) => (valves.has(c.from.part) ? { ...c, from: { part: c.from.part, port: c.from.port === 'out' ? (side.get(c.from.part) ?? 'side_a') : 'out' } } : c)) };
+}
+/** Valves that carry too much straight on, and that would not with their outputs swapped. */
+export function swappable(layout: Layout, catalog: Catalog): string[] {
+  const valves = new Map(layout.parts.filter((p) => VALVE.test(p.partId) && catalog.get(p.partId)?.lanes).map((p) => [p.id, { lanes: catalog.get(p.partId)!.lanes!, on: 0, side: 0 }]));
+  for (const c of layout.connections) { const v = valves.get(c.from.part); if (v) { if (c.from.port === 'out') v.on += c.flow ?? 0; else v.side += c.flow ?? 0; } }
+  return [...valves].filter(([, v]) => v.on > (v.lanes.straight ?? Infinity) + 1e-6 && v.on <= (v.lanes.side ?? 0) + 1e-6 && v.side <= v.lanes.straight! + 1e-6).map(([id]) => id);
+}
+
 const large = (p: ProductPort) => p.width >= 2;
 
 interface Side2 { part: PlacedPart; def: PartDef; port: ProductPort; node: string }
-interface Pair { a: Side2; b: Side2; way: 0 | 1 | -1; done: boolean }
+interface Pair { a: Side2; b: Side2; way: 0 | 1 | -1; done: boolean; /** On the way from a machine to another. */ main?: true }
+
+/**
+ * The pipes that these connections make up, and which of them may become one. Intersections are open on
+ * all sides, so pipes that only pass each other often touch.
+ */
+class Runs {
+  private readonly parent = new Map<string, string>();
+  private readonly info = new Map<string, { products: Set<string>; gives: boolean; takes: boolean }>();
+  private readonly parts: Map<string, PlacedPart>;
+  constructor(layout: Layout, private readonly catalog: Catalog, links: readonly Connection[]) {
+    this.parts = new Map(layout.parts.map((p) => [p.id, p]));
+    for (const c of links) this.join(c);
+    for (const o of layout.outside ?? []) { const n = o.power ? null : this.node(o.at); if (n && this.info.has(this.root(n))) { const i = this.of(n); if (o.way === 'in') i.gives = true; else i.takes = true; if (o.productId) i.products.add(o.productId); } }
+  }
+  private node(r: PortRef): string | null {
+    const p = this.parts.get(r.part), def = p && this.catalog.get(p.partId), port = def?.ports.find((q) => q.id === r.port);
+    return !def || port?.type !== 'product' ? null : JSON.stringify([r.part, def.kind === 'machine' ? port.id : def.joinedLanes ? '' : port.lane]);
+  }
+  private root(k: string): string { let r = k; for (let p; (p = this.parent.get(r)) !== undefined;) r = p; if (r !== k) this.parent.set(k, r); return r; }
+  private of(k: string) { const r = this.root(k); let i = this.info.get(r); if (!i) this.info.set(r, (i = { products: new Set(), gives: false, takes: false })); return i; }
+  private isMachine(r: PortRef) { return this.catalog.get(this.parts.get(r.part)?.partId ?? '')?.kind === 'machine'; }
+  /** Makes one pipe of the two that a connection joins. */
+  join(c: Connection) {
+    const a = this.node(c.from), b = this.node(c.to);
+    if (!a || !b) return;
+    const x = this.of(a), y = this.of(b);
+    if (c.productId) x.products.add(c.productId);
+    x.gives ||= this.isMachine(c.from); x.takes ||= this.isMachine(c.to);
+    if (x === y) return;
+    for (const p of y.products) x.products.add(p);
+    x.gives ||= y.gives; x.takes ||= y.takes;
+    const old = this.root(b);
+    this.info.delete(old); this.parent.set(old, this.root(a));
+  }
+  /** Whether both ends are on one pipe, or on two that already lead from somewhere to somewhere. */
+  settled(a: PortRef, b: PortRef): boolean {
+    const m = this.node(a), n = this.node(b);
+    if (!m || !n) return false;
+    const x = this.info.get(this.root(m)), y = this.info.get(this.root(n));
+    return !!x && !!y && (x === y || (x.gives && x.takes && y.gives && y.takes));
+  }
+  /** Whether joining them would put two products in one pipe. */
+  mixes(a: PortRef, b: PortRef): boolean {
+    const m = this.node(a), n = this.node(b);
+    if (!m || !n) return false;
+    const all = new Set([...(this.info.get(this.root(m))?.products ?? []), ...(this.info.get(this.root(n))?.products ?? [])]);
+    return all.size > 1;
+  }
+}
+
+/**
+ * Takes out connections between pipes that only pass each other. Earlier versions made them when a part was
+ * placed with Auto-connect on. They can be told by having neither a product nor an amount.
+ */
+export function untangle(layout: Layout, catalog: Catalog): { layout: Layout; removed: number } {
+  const bare = (c: Connection) => c.productId === undefined && c.flow === undefined, kindOf = new Map(layout.parts.map((p) => [p.id, catalog.get(p.partId)?.kind]));
+  if (!layout.connections.some(bare)) return { layout, removed: 0 };
+  const runs = new Runs(layout, catalog, layout.connections.filter((c) => !bare(c))), first = new Runs(layout, catalog, layout.connections.filter((c) => !bare(c))), gone = new Set<string>();
+  for (const c of layout.connections) {
+    if (!bare(c)) continue;
+    if (kindOf.get(c.from.part) === 'pipe' && kindOf.get(c.to.part) === 'pipe' && (first.settled(c.from, c.to) || runs.mixes(c.from, c.to))) gone.add(c.id); else runs.join(c);
+  }
+  return gone.size ? { layout: { ...layout, connections: layout.connections.filter((c) => !gone.has(c.id)) }, removed: gone.size } : { layout, removed: 0 };
+}
 
 /** Pairs of matching pipe ends that face each other and are not connected yet. */
 function touchingPairs(layout: Layout, catalog: Catalog): Pair[] {
@@ -141,10 +219,12 @@ function touchingPairs(layout: Layout, catalog: Catalog): Pair[] {
  * Connects every pair of facing pipe ends whose flow direction is clear. Pipes work both ways, so
  * the direction comes from the machines at either end of the line: first a route to every machine
  * input, then a route from every machine output, then the dead ends branching off those.
- * Lines that do not reach a machine output yet are left alone and counted in `waiting`.
+ * Lines that do not reach a machine output yet are left alone and counted in `waiting`. Pipes that only
+ * pass each other stay apart: those that are finished already, and those with different products.
  */
 export function connectTouching(layout: Layout, catalog: Catalog): { layout: Layout; added: number; waiting: number } {
-  const pairs = touchingPairs(layout, catalog);
+  const runs = new Runs(layout, catalog, layout.connections), at = (s: Side2): PortRef => ({ part: s.part.id, port: s.port.id });
+  const pairs = touchingPairs(layout, catalog).filter((p) => !runs.settled(at(p.a), at(p.b)) && !runs.mixes(at(p.a), at(p.b)));
   if (!pairs.length) return { layout, added: 0, waiting: 0 };
   interface Step { from: string; to: string; pair?: Pair; way: 1 | -1 }
   const out = new Map<string, Step[]>(), into = new Map<string, Step[]>();
@@ -191,7 +271,7 @@ export function connectTouching(layout: Layout, catalog: Catalog): { layout: Lay
     return null;
   };
   const take = (path: Step[] | null) => {
-    for (const s of path ?? []) { if (s.pair) { s.pair.way = s.way; s.pair.done = true; } fed.add(s.from); fed.add(s.to); }
+    for (const s of path ?? []) { if (s.pair) { s.pair.way = s.way; s.pair.done = true; s.pair.main = true; } fed.add(s.from); fed.add(s.to); }
   };
   for (const sink of sinks) if (!usedSinks.has(sink)) take(search(sink, into, 'from', (n) => sources.has(n)));
   for (const source of sources) if (!usedSources.has(source) && !fed.has(source)) take(search(source, out, 'to', (n) => sinks.has(n) || (fed.has(n) && !sources.has(n))));
@@ -206,7 +286,13 @@ export function connectTouching(layout: Layout, catalog: Catalog): { layout: Lay
     }
   }
   const ref = (s: Side2): PortRef => ({ part: s.part.id, port: s.port.id });
-  const added = pairs.filter((p) => p.done).map(({ a, b, way }): Connection => ({ id: newId('c'), from: ref(way === 1 ? a : b), to: ref(way === 1 ? b : a) }));
+  // What leads somewhere comes first. A new piece between two products joins only one of them.
+  const added = [...pairs.filter((p) => p.main), ...pairs.filter((p) => p.done && !p.main)].flatMap(({ a, b, way }): Connection[] => {
+    const c = { id: newId('c'), from: ref(way === 1 ? a : b), to: ref(way === 1 ? b : a) };
+    if (runs.mixes(c.from, c.to)) return [];
+    runs.join(c);
+    return [c];
+  });
   return { layout: added.length ? { ...layout, connections: [...layout.connections, ...added] } : layout, added: added.length, waiting: pairs.length - added.length };
 }
 
