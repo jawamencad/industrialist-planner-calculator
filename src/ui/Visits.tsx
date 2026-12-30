@@ -12,5 +12,5 @@ export function Visits() {
     void readVisits(counter).then((n) => { if (!gone) setCount(n); });
     return () => { gone = true; };
   }, []);
-  return count && <span className="visits" title="Visits to this site, counted by GoatCounter without cookies. The number can be a few hours old.">{count} {count === '1' ? 'visit' : 'visits'}</span>;
+  return count && <span className="visits" title="Visits to this site, counted by GoatCounter without cookies. The number can be an hour old.">{count} {count === '1' ? 'visit' : 'visits'}</span>;
 }

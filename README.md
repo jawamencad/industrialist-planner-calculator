@@ -3,7 +3,7 @@
 A fan-made calculator and factory planner for the Roblox game **Industrialist**, for V1.0 and V1.1.
 
 **[Open the site](https://jawamencad.github.io/industrialist-planner-calculator/)**. There is nothing to install.
-This is version 0.4. See [what is new](CHANGELOG.md).
+This is version 0.4.1. See [what is new](CHANGELOG.md).
 
 > [!WARNING]
 > V1.1 machines and recipes are **experimental**. Check them in the game before you rely on them.

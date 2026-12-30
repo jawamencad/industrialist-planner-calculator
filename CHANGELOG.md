@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1 (29 December 2026, 11:23 PM PST)
+
+### Fixed
+
+- The visit counter stayed at 0 for hours. It is now at most about an hour behind.
+
 ## 0.4 (29 December 2026, 10:56 PM PST)
 
 ### Added
