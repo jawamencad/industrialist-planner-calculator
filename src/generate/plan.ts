@@ -1,6 +1,7 @@
 import type { PartDef, ProductPort, ProductType } from '../engine/types';
 import type { Line, PortResult, Solved } from '../line/model';
 import { farmSpec, type FarmSpec } from './farm';
+import type { TurbineSpec } from './turbine';
 import { CAPACITY } from './router';
 
 /** What the generator needs to know about a production line. */
@@ -26,6 +27,8 @@ export interface PlanStep {
   outputs: PlanEnd[];
   /** What a tree farm is made of. */
   farm?: FarmSpec;
+  /** What a steam turbine is made of. */
+  turbine?: TurbineSpec;
   /** MF/s for one machine at full power. Negative when it makes power. */
   mv: number;
   hv: number;
@@ -37,7 +40,7 @@ export function planOf(line: Line, solved: Solved): Plan {
     const r = solved.steps[s.id];
     if (!r || !r.whole.machines) return [];
     const { mvUse, mvOutput, hvUse, hvOutput } = r.power, each = s.count || 1;
-    return [{ id: s.id, machine: r.machine, machineId: r.machineId, count: r.whole.machines, inputs: r.inputs.map(end), outputs: r.outputs.map(end), mv: (mvUse - mvOutput) / each, hv: (hvUse - hvOutput) / each, ...(r.machineId === 'm_tree_farm' ? { farm: farmSpec({ ...s.settings, ...r.whole.settings }) } : {}), ...(r.whole.farm ? { mv: r.whole.farm.mv / r.whole.machines } : {}) }];
+    return [{ id: s.id, machine: r.machine, machineId: r.machineId, count: r.whole.machines, inputs: r.inputs.map(end), outputs: r.outputs.map(end), mv: (mvUse - mvOutput) / each, hv: (hvUse - hvOutput) / each, ...(r.machineId === 'm_tree_farm' ? { farm: farmSpec({ ...s.settings, ...r.whole.settings }) } : {}), ...(r.turbine ? { turbine: r.turbine } : {}), ...(r.whole.turbine ? { hv: -r.whole.turbine.hvOutput / r.whole.machines } : {}), ...(r.whole.farm ? { mv: r.whole.farm.mv / r.whole.machines } : {}) }];
   });
   const flows: PlanFlow[] = line.flows.map(({ id, ...f }) => ({ ...f, rate: solved.flows[id]?.rate ?? 0 }));
   // A small tree farm takes what its own sprinklers need, which is more than its part of a large farm. Pumps

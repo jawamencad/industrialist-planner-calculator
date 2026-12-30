@@ -63,6 +63,8 @@ export interface StepResult {
   outputs: PortResult[];
   power: { mvUse: number; mvOutput: number; hvUse: number; hvOutput: number };
   whole: Whole;
+  /** For a steam turbine: the parts it is built from. */
+  turbine?: { hpt: number; lpt: number };
 }
 
 /** The step with its machines rounded up. */
@@ -79,6 +81,8 @@ export interface Whole {
   /** For `farm`: the farm that is built, and what all of them together take in and use at full power. */
   farm?: { name: string; inputs: number[]; mv: number };
   settings: Record<string, number>;
+  /** For a steam turbine: how it is built for the steam it really gets, and the HV that all of them make. Its power does not follow the steam evenly. */
+  turbine?: { name: string; hpt: number; lpt: number; hvOutput: number };
   /** Power used on top of the calculated amount, for machines that draw the same at any flow. */
   extraPower?: number;
 }

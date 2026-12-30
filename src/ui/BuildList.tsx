@@ -39,10 +39,11 @@ export function BuildList() {
       <Panel title={`Build ${plural(t.machines, 'machine')}`} Icon={Hammer}>
         <ul className="builds">{steps.map(({ id, recipeId, times, r: { machine, recipe, whole } }) => (
           <li key={id}>
-            <b>{times > 1 && `${times} × `}{whole.machines.toLocaleString('en-US')}x {machine}</b><small>{whole.farm?.name ?? recipe}{times > 1 && `, in ${times} places`}</small>
+            <b>{times > 1 && `${times} × `}{whole.machines.toLocaleString('en-US')}x {machine}</b><small>{whole.farm?.name ?? whole.turbine?.name ?? recipe}{times > 1 && `, in ${times} places`}</small>
             {whole.by === 'settings' && Object.entries(whole.settings).map(([k, v]) => <div key={k}>Set {engine.settingLabel(recipeId, k, version)}: <b>{v.toLocaleString('en-US', { maximumFractionDigits: 3 })}</b></div>)}
             {whole.by === 'farm' && <div>{farmParts(whole.settings)}{whole.machines > 1 && ' each'}</div>}
             {whole.by !== 'exact' && whole.machines > 0 && whole.used < 0.9995 && <small>{(100 * (1 - whole.used)).toLocaleString('en-US', { maximumFractionDigits: 1 })}% spare{whole.by === 'idle' && ', waits part of the time'}</small>}
+            {whole.turbine && <small>Makes {power(whole.turbine.hvOutput)} with this steam{times > 1 && ', in each place'}</small>}
             {!!whole.extraPower && <small>Uses {power(whole.extraPower)} more than the calculator shows{times > 1 && ', in each place'}</small>}
           </li>
         ))}</ul>

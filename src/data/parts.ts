@@ -73,7 +73,7 @@ const passthrough = (id: string, name: string, type: ProductType) =>
     end('small_1b', 1, 1, 'bottom', type, 'small_1'),
     end('small_2a', 2, 0, 'top', type, 'small_2'),
     end('small_2b', 2, 1, 'bottom', type, 'small_2'),
-  ], { main: 12_000, small_1: 120, small_2: 120 }, { unconfirmed: ['The exact tiles of the small ends are read from an angled picture'] });
+  ], { main: 12_000, small_1: 120, small_2: 120 }, {});
 
 export const PIPES: PartDef[] = [
   straight('pipe_item_1_short', 'Short Pipe', 1, 2, 1, 'Item', 6),
@@ -177,7 +177,12 @@ export const BATTERIES: PartDef[] = [
   battery('battery_mv', 'MV Battery', 2, 240, 4, 2),
   battery('battery_mv_double', 'Double MV Battery', 2, 900, 4, 4),
   battery('battery_hv', 'HV Battery', 3, 17_500, 8, 6),
-  battery('battery_hv_mk2', 'HV Battery MK2', 4, 20_000_000, 15, 15),
+  // A turbine makes more than an HV Pole takes from one node. The battery takes it all and gives 180 MMF/s on, from the wiki.
+  {
+    ...battery('battery_hv_mk2', 'HV Battery MK2', 4, 20_000_000, 15, 15), dataStatus: 'from-wiki',
+    ports: [{ id: 'node_1', type: 'power', direction: 'both', power_type: 'HV', x: 7, y: 7 }], pole: { range: 40, nodeCapacity: 180_000_000, anyColor: true },
+    unconfirmed: ['The position of its power node is not measured: the centre is used', 'How long its wires can be is not known: 40 tiles are assumed'],
+  },
   battery('battery_gold', 'Gold Battery', 3, 30_000, 4, 2, 'Limited'),
   battery('battery_hv_industrial', 'Industrial HV Battery', 3, 25_000, 9, 8, 'Limited'),
 ];

@@ -102,7 +102,7 @@ export function buildGuide(layout: Layout, catalog: Catalog, names: Names, corne
   /** The place of a part, or of a single tile. */
   const at = (p: Point | PlacedPart | Box) => { const o = off('partId' in p ? partBox(p, catalog) : 'width' in p ? p : { ...p, width: 1, height: 1 }); return `${o.x}, ${o.y}`; };
   const closer = (a: PlacedPart, b: PlacedPart) => { const p = off(partBox(a, catalog)), q = off(partBox(b, catalog)); return p.x - q.x || p.y - q.y; };
-  const isPiece = (p: PlacedPart) => defOf(p)?.kind === 'pipe' && /_(short|medium|long|turn|junction|section|intersection)$/.test(p.partId);
+  const isPiece = (p: PlacedPart) => defOf(p)?.kind === 'pipe' && /_(short|medium|long|turn|junction|section|intersection|passthrough)$/.test(p.partId);
   /** Valves, gates, converters and the like. They are placed with the pipe they belong to. */
   const isFitting = (p: PlacedPart) => defOf(p)?.kind === 'pipe' && !isPiece(p);
   const boxOf = (l: PlacedPart[]) => boundsOf(l, catalog) ?? { x: l[0]!.x, y: l[0]!.y, width: 1, height: 1 };

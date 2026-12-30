@@ -10,7 +10,7 @@ import { standInRows, type Even } from './rows';
 import { useJunctions } from './halves';
 import { joinSelf } from './self';
 import { isEven, removeValves } from './valves';
-import { centreOf, readLayout, refKey, shapesOf, softTouch, type NetEnd, type Netlist, type Shape } from './netlist';
+import { centreOf, readLayout, refKey, shapesOf, softTouch, type NetEnd, type Netlist, type Shape, relaysOf } from './netlist';
 import { buildPipes, tilesOf } from './pipes';
 import { powerUp, type Demand } from './power';
 import { CAPACITY, DX, DY, Router, type Choice, type Dir, type Net } from './router';
@@ -81,8 +81,11 @@ class Problem {
   /** Ids of what stays, which new parts must not get. */
   private readonly names: Set<string>;
 
-  constructor(readonly layout: Layout, readonly list: Netlist, readonly catalog: Catalog, readonly goal: Goal, readonly toggles: LayoutSettings, readonly together: Together, readonly loose = false) {
+  private readonly relays: ReadonlySet<string>;
+
+  constructor(readonly layout: Layout, readonly list: Netlist, readonly catalog: Catalog, readonly goal: Goal, readonly toggles: LayoutSettings, readonly together: Together, readonly loose = false, /** How much power may come from outside, in MF/s. */ private readonly supply: { drawn: number } = { drawn: Infinity }) {
     this.clipping = toggles.clipping;
+    this.relays = relaysOf(layout, catalog);
     this.rows = list.clusters.some((c) => c.rows);
     this.names = new Set([...list.kept.parts, ...list.kept.connections, ...list.kept.wires, ...list.kept.outside, ...list.poles, ...list.clusters.flatMap((c) => c.parts), ...list.nets.flatMap((n) => n.ends.filter((e) => !e.ref).map((e) => ({ id: e.key })))].map((x) => x.id));
     // An end that a machine connects to itself has no pipe, so the pipe of another end may stand there. From the user's screenshot.
@@ -183,7 +186,7 @@ class Problem {
   private lay(placing: Placing, margin: number, patience: number, anyEnd: boolean, tidy: number): Tried | null {
     const { list, catalog, goal } = this, { quantum } = this.toggles, cheap = goal === 'cost', neat = goal === 'tidy' || goal === 'balance';
     const machines = placing.flatMap((s, i) => this.shapes[i]![s.turn]!.parts.map((p) => ({ ...p, x: p.x + s.x, y: p.y + s.y })));
-    const poles = machines.filter((p) => catalog.get(p.partId)!.pole), still = [...list.kept.parts, ...list.poles], box = boundsOf([...machines, ...still], catalog);
+    const poles = machines.filter((p) => catalog.get(p.partId)!.pole || this.relays.has(p.id)), still = [...list.kept.parts, ...list.poles], box = boundsOf([...machines, ...still], catalog);
     if (!box) return null;
     const ox = box.x - margin, oy = box.y - margin, router = new Router(box.width + 2 * margin, box.height + 2 * margin);
     if (cheap) router.crossing = 40;
@@ -276,7 +279,8 @@ class Problem {
     for (const p of pipes.parts) for (const t of tilesOf(p, catalog.get(p.partId)!)) taken.add(`${t.x},${t.y}`);
     const demands = list.demands.map((d): Demand => { const c = centreOf(byId.get(d.at.part)!, d.at.port, catalog)!; return { ...d, centre: { x: c.x - ox, y: c.y - oy } }; });
     const power = powerUp(demands, taken, { width: router.w, height: router.h }, catalog, id, [...list.poles, ...poles].map((p) => ({ ...p, x: p.x - ox, y: p.y - oy })));
-    if (power.report.length) return null;
+    // Machines that run on the layout's own power keep doing so.
+    if (power.report.length || drawn(power.outside) > this.supply.drawn) return null;
     const back = (p: PlacedPart): PlacedPart => ({ ...p, x: p.x + ox, y: p.y + oy });
     const plain = new Set(list.nets.filter((n) => !n.known).map((n) => n.product));
     // One pipe end that feeds several inputs is connected to each of them.
@@ -299,6 +303,9 @@ class Problem {
     return { layout, score: scoreOf(layout, catalog, this.together), placing, margin, p: this };
   }
 }
+
+/** Power that comes from outside, in MF/s. */
+const drawn = (list: Outside[]) => list.reduce((s, o) => s + (o.power && o.way === 'in' ? o.amount : 0), 0);
 
 /**
  * Looks for a tighter arrangement without laying pipes. Machines are moved, turned and swapped, with
@@ -500,8 +507,9 @@ export interface Options { together?: Together; effort?: Effort; worker?: number
 export function* optimize(layout: Layout, catalog: Catalog, goal: Goal, seed = 1, { together = 'off', effort: power = 'normal', worker = 0, even = false }: Options = {}): Generator<Progress, void> {
   const more = { quick: 0.4, normal: 1, thorough: 3 }[power];
   const original = readLayout(layout, catalog), read = removeValves(original), OFF: LayoutSettings = { quantum: 'off', clipping: false };
+  const relays = relaysOf(layout, catalog);
   // Large poles need so much room that they are arranged together with the machines.
-  const list: Netlist = { ...read, clusters: [...read.clusters, ...layout.parts.filter((p) => (p.partId === 'pole_hv' || p.partId === 'pole_hmvt') && !read.poles.includes(p)).map((p) => ({ parts: [p], fixed: false }))] };
+  const list: Netlist = { ...read, clusters: [...read.clusters, ...layout.parts.filter((p) => (['pole_hv', 'pole_hmvt', 'battery_hv_mk2'].includes(p.partId) || relays.has(p.id)) && !read.poles.includes(p)).map((p) => ({ parts: [p], fixed: false }))] };
   /** With quantum piping, machines that feed themselves need no pipe for that. */
   const listFor = (toggles: LayoutSettings) => joinSelf(list, catalog, toggles);
   let n = 0, large = false, huge = false, ease = 1, effort = 0;
@@ -527,15 +535,28 @@ export function* optimize(layout: Layout, catalog: Catalog, goal: Goal, seed = 1
   let bar = 1;
   /** Whether valves have to be added or taken out. Then the first result counts, even when it is larger. */
   let other = false;
+  // Machines that run on the layout's own power keep doing so. Once more of them do, that stays as well.
+  const kept = drawn(list.kept.outside), imports = (l: Layout) => Math.max(0, drawn(l.outside ?? []) - kept), supply = { drawn: imports(layout) * (1 + 1e-6) + 1 };
   /** Takes over a result if it is better and just as correct. */
   const offer = (t: Tried | null): boolean => {
+    if (!t || imports(t.layout) > supply.drawn) return false;
+    // Making its own power is worth some more space.
+    const own = imports(t.layout) < supply.drawn * 0.95 - 1 && t.score[goal] < best.score[goal] * 1.15 && !other && !errors;
+    if (own) {
+      const now = count(t.layout);
+      if (now.errors > errors || now.warnings > start.warnings) return false;
+      supply.drawn = imports(t.layout) * (1 + 1e-6) + 1;
+      best = { layout: t.layout, score: t.score, errors: now.errors };
+      return true;
+    }
     // A layout that breaks fewer rules is better at any size.
-    if (!t || (!errors && !other && (!isBetter(t.score, best.score, goal) || (bar < 1 && t.score.stray >= best.score.stray && t.score[goal] > bar * best.score[goal])))) return false;
+    if ((!errors && !other && (!isBetter(t.score, best.score, goal) || (bar < 1 && t.score.stray >= best.score.stray && t.score[goal] > bar * best.score[goal])))) return false;
     const now = count(t.layout);
     if (now.errors > errors || now.warnings > start.warnings || (now.errors === errors && !other && !isBetter(t.score, best.score, goal))) return false;
     other = false;
     if (!t.p.rows) bar = 1;
     best = { layout: t.layout, score: t.score, errors: now.errors }; errors = now.errors;
+    supply.drawn = Math.min(supply.drawn, imports(t.layout) * (1 + 1e-6) + 1);
     return true;
   };
   const report = (text: string, fresh: boolean): Progress => ({ done, text, ...(fresh ? { best } : {}) });
@@ -644,10 +665,10 @@ export function* optimize(layout: Layout, catalog: Catalog, goal: Goal, seed = 1
   function* search(toggles: LayoutSettings, dice: () => number, part: number, blocks: Netlist[] = [], roomy: Netlist | null = null): Generator<Progress, void> {
     const list = listFor(toggles);
     sizeFor(blocks[0] ?? list, blocks.length > 0);
-    const first = done, at = (share: number) => first + part * share, quantum = toggles.quantum !== 'off', base = new Problem(layout, list, catalog, goal, toggles, together);
+    const first = done, at = (share: number) => first + part * share, quantum = toggles.quantum !== 'off', base = new Problem(layout, list, catalog, goal, toggles, together, false, supply);
     // The same with machines joined end to end where they feed each other, in small and larger groups.
-    const joined = blocks.length ? [] : [3, 6].flatMap((most) => { const l = dock(list, catalog, toggles, most); return l ? [new Problem(layout, l, catalog, goal, toggles, together, quantum)] : []; });
-    const problems = blocks.length ? blocks.flatMap((l) => (quantum ? [true, false] : [false]).map((any) => new Problem(layout, any && roomy ? roomy : l, catalog, goal, toggles, together, any))) : huge && joined.length ? [joined[0]!] : quantum ? [new Problem(layout, list, catalog, goal, toggles, together, true), ...joined, base] : [base, ...joined], some = toggles.quantum === 'off' ? [0.6, 1, 0.8, 0.5, 1.3, 0.7] : [0.6, 0.4, 0.8, 0.5, 1, 0.3];
+    const joined = blocks.length ? [] : [3, 6].flatMap((most) => { const l = dock(list, catalog, toggles, most); return l ? [new Problem(layout, l, catalog, goal, toggles, together, quantum, supply)] : []; });
+    const problems = blocks.length ? blocks.flatMap((l) => (quantum ? [true, false] : [false]).map((any) => new Problem(layout, any && roomy ? roomy : l, catalog, goal, toggles, together, any, supply))) : huge && joined.length ? [joined[0]!] : quantum ? [new Problem(layout, list, catalog, goal, toggles, together, true, supply), ...joined, base] : [base, ...joined], some = toggles.quantum === 'off' ? [0.6, 1, 0.8, 0.5, 1.3, 0.7] : [0.6, 0.4, 0.8, 0.5, 1, 0.3];
     let current: Tried | null = null;
     // The arrangement as it is, with its pipes laid again.
     yield report('Laying the pipes again', false);

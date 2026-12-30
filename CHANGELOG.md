@@ -1,6 +1,35 @@
 # Changelog
 
-## 0.2 (29 December 2026)
+## 0.3 (29 December 2026, 9:45 PM PST)
+
+### Added
+
+**Power plants (V1.1)**
+- **Ready power plants**, under Open: a coal plant that makes its own coal, drill heads, acid and filters, a coal plant
+  alone, and a nuclear plant.
+- The Coal Power Plant comes with readings of a running V1.1 plant, and the Nuclear Power Plant with an estimate.
+  Choose Custom to enter your own. Readings in existing designs are kept.
+- Modular Turbines pick the most efficient V1.1 layout for their steam. Amounts between the wiki's numbers are marked
+  as an estimate.
+- The planner places a finished turbine, with all its parts in one row.
+- A turbine gets an HV Battery MK2, as it makes more than one node of an HV Pole takes.
+- Machines run on the power that the layout makes, with HV Transformers for the MV ones. Only the rest leaves.
+
+**Pipes**
+- Generate and Optimize run small pipes through large ones with passthroughs. Before, a small pipe could find no way
+  past a large one, such as the acid for a Polisher.
+
+**Site**
+- **Info**, next to Help, shows the version, when the site was last updated, and this changelog, with times in PST.
+
+### Fixed
+- A part of a turbine is built as one turbine with less steam. 0.85 turbines for 12,000 steam/s become one for 10,200, with
+  the battery and wires for what it really makes.
+- Optimize kept machines that share one large pipe at a fixed distance. It now moves them freely, which makes layouts with
+  large machines much smaller.
+- The cooled water of a Heat Exchanger is 90% of the hot water's temperature, less what the steam takes, instead of 40 °C less.
+
+## 0.2 (29 December 2026, 6:25 PM PST)
 
 Apart from the visit counter, all changes are in the planner. The calculator works as before.
 
@@ -65,6 +94,6 @@ Apart from the visit counter, all changes are in the planner. The calculator wor
   **Swap output and bypass**.
 - If you already built a Plastic Refinery or Plastic Production Facility from an older layout, check its pipes in the game.
 
-## 0.1 (29 December 2026)
+## 0.1 (29 December 2026, 1:27 AM PST)
 
 The first public release: the calculator with V1.0 and V1.1, and the experimental 2D planner.

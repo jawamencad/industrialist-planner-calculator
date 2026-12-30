@@ -192,3 +192,11 @@ button[aria-pressed='true'] .experimental { color: inherit; }
 .welcome p { margin: 0.1rem 0; }
 .welcome button { font-size: 12px; padding: 0.5rem 1.1rem; white-space: nowrap; }
 .welcome .warning { color: var(--warn); }
+
+.about { display: grid; grid-template-columns: max-content 1fr; gap: 0.3rem 1.2rem; margin: 0; }
+.about dt { color: var(--theme-color-text-dim); }
+.about dd { margin: 0; font-weight: 700; }
+.release { border-top: 1px solid var(--line); padding: 0.5rem 0; }
+.release summary { cursor: pointer; font-weight: 700; }
+.release ul { margin: 0.2rem 0 0.6rem; padding-left: 1.2rem; }
+.release li { margin: 0.2rem 0; }

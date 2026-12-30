@@ -54,6 +54,8 @@ export const FARM: Record<string, Pick<PartDef, 'farm' | 'reach'>> = {
 };
 const TREE = { note: 'Needs no pipes or wires. A Tree Farm Sprinkler and a Farm Harvester have to be in range.', status: 'from-wiki' as const };
 
+const SHAFT = { note: 'Needs no pipes or wires. The parts of a turbine stand end to end: Input, High Pressure, 1 Intermediate Pressure, Low Pressure, Generator, Output.', status: 'from-wiki' as const };
+
 /**
  * Facts about machines that the user confirmed from the game and that the other sources do not have.
  * A machine with a `status` has exactly the ports in our data, so it counts as mapped.
@@ -62,5 +64,6 @@ export const CONFIRMED: Record<string, { note: string; status?: PartDef['dataSta
   m_farm_harvester: { note: 'Needs no pipes or wires. It drops logs off at the nearest Tree Farm Output in its range, and runs on the power of a Tree Farm Controller it is in range of.', status: 'verified' },
   m_tree_farm_sprinkler: { note: 'Needs no pipes or wires. It takes water from a Tree Farm Water Tank of the same farm. One tank serves 3 sprinklers.', status: 'from-wiki' },
   m_tree_farm_water_tank: { note: 'One tank serves 3 sprinklers. Only one tank of a farm needs water. The others raise the number of sprinklers without it.' },
+  m_high_pressure_turbine: SHAFT, m_intermediate_pressure_turbine: SHAFT, m_low_pressure_turbine: SHAFT,
   m_tree: TREE, m_classic_tree: TREE, m_christmas_tree: TREE, m_candy_cane_tree: TREE,
 };

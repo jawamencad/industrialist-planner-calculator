@@ -97,6 +97,16 @@ function sizeFarm(step: Step, all: Record<string, unknown>, line: Line, version:
   return { machines, used: (Number(all.tree_count) * part) / settings.tree_count!, by: 'farm', settings, farm: { name: recipe.name, inputs: recipe.inputs.map((e) => perSecond(recipe, e, machines)), mv: getRecipePowerTotals(recipe, machines).mvUse } };
 }
 
+/**
+ * A part of an automatic turbine is one whole turbine with less steam: 0.85 turbines for 12,000/s are one for
+ * 10,200/s. With readings of the user's own, nobody knows what less steam gives, so those only wait.
+ */
+function sizeTurbine(step: Step, all: Record<string, unknown>, line: Line, version: GameVersion, r: SolverPipelineResult): Whole | null {
+  const machines = ceilMachineCount(step.count), used = step.count / machines, settings = { steam_flow: Number(all.steam_flow) * used };
+  const recipe = all.setup === 'best' ? recipeAt(step, machines, { ...step.settings, ...settings }, line, version, r) : undefined, parts = recipe && turbineOf(recipe, step, version).turbine;
+  return recipe && parts ? { machines, used, by: 'settings', settings, turbine: { name: recipe.name, ...parts, hvOutput: getRecipePowerTotals(recipe, machines).hvOutput } } : null;
+}
+
 function roundUp(step: Step, line: Line, version: GameVersion, r: SolverPipelineResult): Whole {
   const machines = ceilMachineCount(step.count);
   if (!machines || close(machines, step.count)) return { machines, used: machines ? 1 : 0, by: 'exact', settings: {} };
@@ -105,6 +115,7 @@ function roundUp(step: Step, line: Line, version: GameVersion, r: SolverPipeline
   if (!special) return idle;
   const all: Record<string, unknown> = { ...Object.fromEntries(Object.entries(special.settings).map(([k, d]) => [k, d.default])), ...step.settings };
   if (special.base.machine_id === 'm_tree_farm') return sizeFarm(step, all, line, version, r) ?? idle;
+  if (special.base.machine_id === 'm_modular_turbine') return sizeTurbine(step, all, line, version, r) ?? idle;
   const now = recipeAt(step, step.count, step.settings, line, version, r);
   const test = (settings: Record<string, unknown>) => { const next = recipeAt(step, machines, settings, line, version, r); return now && next ? compare(now, step.count, next, machines) : null; };
   const found = (by: Whole['by'], extra: number, settings = {}): Whole => ({ machines, used, by, settings, ...(extra ? { extraPower: extra } : {}) });
@@ -115,6 +126,13 @@ function roundUp(step: Step, line: Line, version: GameVersion, r: SolverPipeline
     .map(([k]) => [k, Number(all[k]) * used]));
   const extra = Object.keys(lowered).length ? test({ ...step.settings, ...lowered }) : null;
   return extra === null ? idle : found('settings', extra, lowered);
+}
+
+/** What a steam turbine is built from. In V1.1 the recipe says so, in V1.0 its settings do. */
+function turbineOf(recipe: Recipe, step: Step, version: GameVersion): Pick<StepResult, 'turbine'> {
+  if (recipe.machine_id !== 'm_modular_turbine') return {};
+  const parts = (recipe as { parts?: Record<string, number> }).parts ?? step.settings, by = getSpecialRecipe(step.recipeId, version)?.settings, count = (k: string) => Math.max(0, Math.round(Number(parts[k] ?? by?.[k]?.default ?? 0)));
+  return count('lpt_count') ? { turbine: { hpt: count('hpt_count'), lpt: count('lpt_count') } } : {};
 }
 
 const degrees = (t: number) => `${t.toLocaleString('en-US', { maximumFractionDigits: 1 })} °C`;
@@ -158,8 +176,13 @@ export function solve(line: Line, version: GameVersion): Solved {
     };
     const { mvUse, mvOutput, hvUse, hvOutput } = getRecipePowerTotals(recipe, s.count);
     const name = machine?.name ?? 'Unknown machine';
-    const step: StepResult = { recipe: recipe.name, machine: name, machineId: recipe.machine_id, inputs: recipe.inputs.map(port('input')), outputs: recipe.outputs.map(port('output')), power: { mvUse, mvOutput, hvUse, hvOutput }, whole: roundUp(s, line, version, r) };
+    const step: StepResult = { recipe: recipe.name, machine: name, machineId: recipe.machine_id, inputs: recipe.inputs.map(port('input')), outputs: recipe.outputs.map(port('output')), power: { mvUse, mvOutput, hvUse, hvOutput }, whole: roundUp(s, line, version, r), ...turbineOf(recipe, s, version) };
     steps[s.id] = step;
+    const built = step.whole.turbine;
+    if (built) {
+      step.turbine = { hpt: built.hpt, lpt: built.lpt };
+      if (hvOutput > 0 && !built.hvOutput) problems.push({ severity: 'warning', message: `${step.whole.machines > 1 ? `Each of the ${step.whole.machines} turbines gets` : 'The turbine gets'} ${amount(step.whole.settings.steam_flow!)} steam/s. That is too little to run it.`, steps: [s.id] });
+    }
 
     for (const p of step.inputs) {
       if (!p.short) continue;

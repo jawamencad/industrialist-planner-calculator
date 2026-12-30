@@ -47,6 +47,31 @@ const EPS = 1e-6;
 const enum Kind { Free, Node, Across, Down, Cross, Shared }
 const PUSH = 60;
 
+/** A Large Fluid Pipe Passthrough: its top-left tile, which way the large pipe runs, and what passes through it. */
+export interface Pass { x: number; y: number; across: boolean; type: ProductType; owner: number }
+/** Where a small pipe goes through a large one, counted along the large one. */
+interface Through { at: number; type: ProductType; net: number }
+/** A passthrough is this long, and small pipes fit through its two middle tiles. */
+const PASS = 4;
+/** A tile on which a small pipe runs through a large one, in `wide`. */
+const MIXED = 3;
+
+/**
+ * Where passthroughs have to stand between `from` and `to` so that everything gets through, or null when they do not fit.
+ * Two small pipes side by side share one, if they carry the same type.
+ */
+export function passSlots(list: Through[], from: number, to: number): { at: number; type: ProductType }[] | null {
+  const out: { at: number; type: ProductType }[] = [], sorted = [...list].sort((a, b) => a.at - b.at);
+  for (let i = 0; i < sorted.length; i++) {
+    const c = sorted[i]!, next = sorted[i + 1], pair = next?.at === c.at + 1, at = pair ? c.at - 1 : Math.max(from, c.at - 2);
+    if (next?.at === c.at || (pair && (next!.type !== c.type || next!.net === c.net)) || at < from || at > c.at - 1 || at + PASS > to) return null;
+    out.push({ at, type: c.type });
+    from = at + PASS;
+    if (pair) i++;
+  }
+  return out;
+}
+
 /** Corner points, the nets that have to make way, and the direction it starts in. */
 interface Route { points: Point[]; through: Set<number>; first: Dir }
 
@@ -114,6 +139,13 @@ export class Router {
    * intersection then carries both, side by side or around a corner. The second one needs quantum piping.
    */
   sharing = 0;
+  /** What a small pipe through a large one counts. */
+  through = 3;
+  /** Whether small pipes may run through large ones, with a passthrough. */
+  passing = true;
+  private readonly typeOf = new Map<number, ProductType>();
+  /** For pipes that stay: which piece lies on a tile. Large pipes only cross within one piece. */
+  private pieces: Int32Array | null = null;
   /** Tiles that are meant for a straight pipe of one network. Zero for all others. */
   private lanes: Int32Array | null = null;
   /** Net of the stem on each tile, which stays when the net is taken out. */
@@ -243,7 +275,7 @@ export class Router {
   /** Routes all nets. `patience` is how often a net may be moved, on average. Returns false when it gave up early. */
   run(nets: Net[], patience: number): boolean {
     const byId = new Map(nets.map((n) => [n.id, n]));
-    nets.forEach((n) => this.keep(n));
+    nets.forEach((n) => { this.typeOf.set(n.id, n.type); this.keep(n); });
     const size = (n: Net) => { let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity; for (const { block: b } of n.terminals.values()) if (b) { x0 = Math.min(x0, b.x); x1 = Math.max(x1, b.x); y0 = Math.min(y0, b.y); y1 = Math.max(y1, b.y); } return x1 - x0 + y1 - y0; };
     const queue = [...nets].sort((a, b) => b.width - a.width || size(a) - size(b) || a.id - b.id);
     // Pipes that can choose between several ends change places more often until they settle.
@@ -339,7 +371,7 @@ export class Router {
     let path = this.search(net, terminal, joins, mayPush);
     // A route can run into itself, mostly a wide one that starts in a narrow place.
     for (let i = 0; path && i < 5; i++) {
-      const twice = this.overlap(path.points, net.width);
+      const twice = [...this.overlap(path.points, net.width), ...this.crowded(net, path.points)];
       if (!twice.length) break;
       twice.forEach((t) => this.avoid.add(t));
       path = i < 4 ? this.search(net, terminal, joins, mayPush) : null;
@@ -378,7 +410,7 @@ export class Router {
           const along = (1 << segment.dir) | (1 << back(segment.dir));
           for (let i = size; i <= segment.length - size; i++) {
             const x = segment.a.x + DX[segment.dir]! * i, y = segment.a.y + DY[segment.dir]! * i;
-            if (this.tiles(x, y, size).every((t) => this.kind[t] !== Kind.Cross && this.kind[t] !== Kind.Shared)) out.set(y * this.w + x, along);
+            if (this.tiles(x, y, size).every((t) => this.kind[t] !== Kind.Cross && this.kind[t] !== Kind.Shared) && (size === 1 || !this.nearPass(x, y, segment.dir % 2 === 1))) out.set(y * this.w + x, along);
           }
         }
         const far = segment.a === node ? segment.b : segment.a;
@@ -386,6 +418,69 @@ export class Router {
       }
     };
     visit(start, net.terminals.get(root)!.side, null, false);
+    return out;
+  }
+
+  /** Whether a small pipe runs through a large one so near this block that its passthrough needs the place. */
+  private nearPass(x: number, y: number, across: boolean): boolean {
+    for (let k = -PASS; k < PASS + 2; k++) { const u = x + (across ? k : 0), v = y + (across ? 0 : k); if (this.inside(u, v, 1) && this.wide[v * this.w + u] === MIXED) return true; }
+    return false;
+  }
+  /** The small pipes that run through a large one near a place, and how far its straight run goes there. `x`, `y` is on its first row or column. */
+  private around(x: number, y: number, across: boolean): { list: Through[]; from: number; to: number } | null {
+    const { w } = this, first = y * w + x, want = across ? Kind.Across : Kind.Down, step = across ? 1 : w, beside = across ? w : 1, start = across ? x : y, end = across ? w : this.h;
+    const large = (i: number) => (across ? this.owner[i]! : this.kind[i] === Kind.Cross ? this.under[i]! : this.owner[i]!), own = large(first), list: Through[] = [];
+    const runs = (i: number) => this.wide[i]! >= 2 && large(i) === own && (this.kind[i] === want || (this.kind[i] === Kind.Cross && this.wide[i] === MIXED));
+    const ok = (at: number) => { const i = first + (at - start) * step; return at >= 0 && at < end && runs(i) && runs(i + beside); };
+    if (!ok(start)) return null;
+    const small = (at: number) => { const i = first + (at - start) * step; if (this.wide[i] !== MIXED) return false; const net = across ? this.under[i]! : this.owner[i]!; list.push({ at, net, type: this.typeOf.get(net)! }); return true; };
+    small(start);
+    let from = start, to = start + 1;
+    // Beyond a gap of five tiles nothing gets in the way any more.
+    for (let last = start; from - 1 >= last - PASS && ok(from - 1);) { from--; if (small(from)) last = from; }
+    for (let last = start; to <= last + PASS && ok(to);) { if (small(to)) last = to; to++; }
+    return { list, from, to };
+  }
+  /** Whether a small pipe that runs in direction `dir` can go through the large pipe that begins at this tile. */
+  private passable(net: Net, x: number, y: number, dir: number): boolean {
+    if (!this.passing || net.width !== 1) return false;
+    const { w } = this, ex = x + DX[dir]!, ey = y + DY[dir]!, want = dir % 2 ? Kind.Down : Kind.Across, i = y * w + x, j = ey * w + ex;
+    if (!this.inside(x, y, 1) || !this.inside(ex, ey, 1) || this.kind[i] !== want || this.kind[j] !== want || this.wide[i] !== 2 || this.wide[j] !== 2 || this.owner[i] !== this.owner[j] || this.owner[i] === net.id) return false;
+    if (this.avoid.size && (this.avoid.has(i) || this.avoid.has(j))) return false;
+    const bx = Math.min(x, ex), by = Math.min(y, ey), across = want === Kind.Across;
+    // Of a large pipe that turns right there, only the first row can be the start.
+    const near = this.around(bx, by, across);
+    return !!near && !!passSlots([...near.list, { at: across ? bx : by, type: net.type, net: net.id }], near.from, near.to);
+  }
+  /** Places where a route goes through a large pipe again, too close to the first time. */
+  private crowded(net: Net, points: Point[]): number[] {
+    if (net.width !== 1 || !this.passing) return [];
+    const own = new Map<string, Through[]>(), out: number[] = [];
+    for (let n = 1; n < points.length; n++) {
+      const a = points[n - 1]!, b = points[n]!, down = a.x === b.x, dx = Math.sign(b.x - a.x), dy = Math.sign(b.y - a.y), dir = DX.findIndex((v, i) => v === dx && DY[i] === dy);
+      for (let k = 1; k < Math.abs(b.x - a.x) + Math.abs(b.y - a.y); k++) {
+        const x = a.x + dx * k, y = a.y + dy * k;
+        if (!this.passable(net, x, y, dir)) continue;
+        const bx = Math.min(x, x + dx), by = Math.min(y, y + dy), key = `${down ? 'h' : 'v'}${down ? by : bx}`, at = down ? bx : by, list = own.get(key) ?? [], near = this.around(bx, by, down)!;
+        if (list.some((t) => Math.abs(t.at - at) <= PASS) && !passSlots([...near.list, ...list, { at, type: net.type, net: net.id }], near.from, near.to)) out.push(y * this.w + x); else own.set(key, [...list, { at, type: net.type, net: net.id }]);
+        k++;
+      }
+    }
+    return out;
+  }
+  /** Every passthrough that the finished routes need. */
+  passthroughs(): Pass[] {
+    const out: Pass[] = [], done = new Set<number>();
+    for (let i = 0; i < this.wide.length; i++) {
+      if (this.wide[i] !== MIXED || this.kind[i] !== Kind.Cross || done.has(i)) continue;
+      const x = i % this.w, y = (i - x) / this.w;
+      // The first of the two tiles tells which way the large pipe runs.
+      const across = this.wide[i + this.w] === MIXED && this.under[i + this.w] === this.under[i] && this.owner[i + this.w] === this.owner[i] && !(this.wide[i + 1] === MIXED && this.owner[i + 1] === this.owner[i] && this.under[i + 1] === this.under[i]);
+      const near = this.around(x, y, across), slots = near && passSlots(near.list, near.from, near.to);
+      if (!near || !slots) continue;
+      for (const { at } of near.list) { const k = across ? y * this.w + at : at * this.w + x; done.add(k); done.add(k + (across ? this.w : 1)); }
+      for (const s of slots) out.push({ x: across ? s.at : x, y: across ? y : s.at, across, type: s.type, owner: across ? this.owner[i]! : this.under[i]! });
+    }
     return out;
   }
 
@@ -462,7 +557,8 @@ export class Router {
       if (x < 0 || y < 0 || x + size > w || y + size > h || !kind[y * w + x]) return false;
       const want = dir % 2 ? Kind.Down : Kind.Across, first = this.owner[y * w + x];
       if (!first) return false;
-      for (let v = y; v < y + size; v++) for (let u = x; u < x + size; u++) { const i = v * w + u; if (this.kind[i] !== want || this.owner[i] !== first || this.wide[i] !== size) return false; }
+      for (let v = y; v < y + size; v++) for (let u = x; u < x + size; u++) { const i = v * w + u; if (this.kind[i] !== want || this.owner[i] !== first || this.wide[i] !== size || (this.pieces && this.pieces[i] !== this.pieces[y * w + x])) return false; }
+      if (size === 2 && this.nearPass(x, y, want === Kind.Across)) return false;
       return true;
     };
     if (starts) {
@@ -502,10 +598,13 @@ export class Router {
           const at = size + gap, base = cost + turn + before;
           const taken = joins.get((y + dy * at) * w + x + dx * at);
           if (taken !== undefined && this.inside(x + dx * at, y + dy * at, size)) { if (!(taken & (1 << back(d)))) push(x + dx * at, y + dy * at, d, base + size, s); arrived = gap === 0; break; }
-          let over = 0;
-          while (crossable(x + dx * (at + size * over), y + dy * (at + size * over), d)) over++;
-          if (!over) continue;
-          const lx = x + dx * (at + size * over), ly = y + dy * (at + size * over), full = base + over * (this.crossing + size);
+          let far = 0, extra = 0;
+          for (;;) {
+            const cx = x + dx * (at + far), cy = y + dy * (at + far);
+            if (crossable(cx, cy, d)) { far += size; extra += this.crossing; } else if (size === 1 && this.passable(net, cx, cy, d)) { far += 2; extra += this.through; } else break;
+          }
+          if (!far) continue;
+          const lx = x + dx * (at + far), ly = y + dy * (at + far), full = base + far + extra;
           const land = area(lx, ly), side = this.inside(lx, ly, size) ? joins.get(ly * w + lx) : undefined;
           if (side !== undefined) { if (!(side & (1 << back(d)))) push(lx, ly, d, full + size, s); } else if (land >= 0) push(lx, ly, d, full + land * size, s);
           break;
@@ -531,10 +630,16 @@ export class Router {
     for (let s = end; s >= 0; s = this.from[s]!) { first = s % 4; const pos = (s - (s % 4)) / 4; all.push({ x: pos % this.w, y: Math.floor(pos / this.w) }); }
     all.reverse();
     const points = all.filter((p, i) => i === 0 || i === all.length - 1 || Math.sign(p.x - all[i - 1]!.x) !== Math.sign(all[i + 1]!.x - p.x) || Math.sign(p.y - all[i - 1]!.y) !== Math.sign(all[i + 1]!.y - p.y));
-    const through = new Set<number>();
+    const through = new Set<number>(), passed = new Set<number>();
     for (let i = 0; i < points.length - (all.length > 1 ? 1 : 0); i++) {
       const a = points[i]!, b = points[i + 1] ?? a, down = a.x === b.x;
+      const dir = DX.findIndex((v, n) => v === Math.sign(b.x - a.x) && DY[n] === Math.sign(b.y - a.y));
+      if (net.width === 1 && this.passing && a !== b) for (let n = 1, far = Math.abs(b.x - a.x) + Math.abs(b.y - a.y); n + 1 < far; n++) {
+        const x = a.x + DX[dir]! * n, y = a.y + DY[dir]! * n;
+        if (this.passable(net, x, y, dir)) { passed.add(y * this.w + x); passed.add((y + DY[dir]!) * this.w + x + DX[dir]!); n++; }
+      }
       for (const t of this.between(a, b, net.width)) {
+        if (passed.has(t)) continue;
         const k = this.kind[t]!;
         if (!k || this.owner[t] === net.id) continue;
         // Straight over a run of another net is a crossing, anything else pushes it away.
@@ -581,6 +686,7 @@ export class Router {
       this.kind[i] = Kind.Cross;
       this.owner[i] = kind === Kind.Across ? net.id : other;
       this.under[i] = kind === Kind.Across ? other : net.id;
+      if (this.wide[i] !== net.width) this.wide[i] = MIXED;
       return;
     }
     if (this.kind[i] === Kind.Node && this.owner[i] === net.id) return;
@@ -617,20 +723,21 @@ export class Router {
     if (!tree) return;
     this.trees.delete(id);
     for (const i of this.homes.get(id) ?? []) if (!this.kept[i]) this.kept[i] = id;
+    const [any] = tree.nodes.values(), size = any ? this.wide[any.y * this.w + any.x] || 1 : 1;
     const clear = (i: number) => {
       if (this.stems?.[i] === id || this.stems?.[i] === -1) return;
       if (this.kind[i] === Kind.Cross) {
         if (this.owner[i] === id) { this.owner[i] = this.under[i]!; this.kind[i] = Kind.Down; } else if (this.under[i] === id) this.kind[i] = Kind.Across; else return;
         this.under[i] = 0;
+        if (this.wide[i] === MIXED) this.wide[i] = size === 1 ? 2 : 1;
       } else if (this.kind[i] === Kind.Shared) {
         if (this.owner[i] === id) { this.owner[i] = this.under[i]!; this.kind[i] = this.underKind[i]!; } else if (this.under[i] === id) this.kind[i] = this.ownKind[i]!; else return;
         this.under[i] = 0;
       } else if (this.owner[i] === id) { this.owner[i] = 0; this.kind[i] = Kind.Free; }
     };
-    for (const s of tree.segments) for (const i of this.between(s.a, s.b, this.sizeOf(s))) clear(i);
+    for (const s of tree.segments) for (const i of this.between(s.a, s.b, size)) clear(i);
     for (const n of tree.nodes.values()) for (const i of this.tiles(n.x, n.y, 2)) if (this.owner[i] === id || this.under[i] === id) clear(i);
   }
-  private sizeOf(s: Segment): number { return this.wide[s.a.y * this.w + s.a.x] || 1; }
 
   /** What the pipes of a net count: their length, corners, and tiles shared with others. */
   private weigh(net: Net): number {
@@ -682,10 +789,11 @@ export class Router {
   /** Whether an intersection stands here, for a crossing or a shared tile. */
   isCrossing(x: number, y: number) { const i = y * this.w + x, k = this.kind[i]; return k === Kind.Cross || k === Kind.Shared || this.dives.has(i); }
   /** Marks a pipe that stays where it is. Others may cross its straight parts. */
-  fix(id: number, x: number, y: number, across: boolean | null, size: number) {
+  fix(id: number, x: number, y: number, across: boolean | null, size: number, piece = id) {
     const i = y * this.w + x;
     if (!this.inside(x, y, 1)) return;
     if (across === null) { this.blocked[i] = 1; return; }
     this.kind[i] = across ? Kind.Across : Kind.Down; this.owner[i] = -id; this.wide[i] = size;
+    if (size > 1) (this.pieces ??= new Int32Array(this.w * this.h))[i] = piece;
   }
 }

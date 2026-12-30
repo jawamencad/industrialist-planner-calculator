@@ -12,6 +12,8 @@ the product pictures that come with the calculator, see below.
   building rules, and the clipping drawings that `solid-cores.json` was measured from. Only measured
   numbers are stored, and that data stays under the same licence. The product pictures in `public/icons/` and `public/induslogo.webp` come
   from the wiki by way of the calculator, are not covered by its MIT licence, and stay under CC BY-NC-SA 4.0.
+- **Fizzy Gamer**: the readings and the setup of the V1.1 coal power plant come from the videos
+  [Coal Power Plant Setup Tutorial](https://www.youtube.com/watch?v=eeT-B0NexpM) and [its startup guide](https://www.youtube.com/watch?v=n2ZpjPe4-58).
 - **jawamencad** (https://github.com/jawamencad, jawam on Discord) made this version: the V1.1 machines and recipes,
   measured in game, and the 2D planner.
 

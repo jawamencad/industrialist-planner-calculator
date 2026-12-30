@@ -64,7 +64,10 @@ export function getRecipeOptimizationMetrics(
     globalSettings?.gameVersion ??
     useGlobalSettingsStore.getState().settings.gameVersion;
   const specialRecipe = getSpecialRecipe(recipe.id, version);
-  const resolvedSettings = resolveOptimizationSettings(recipe.id, nodeSettings, version);
+  const resolvedSettings = {
+    ...resolveOptimizationSettings(recipe.id, nodeSettings, version),
+    ...(recipe as { parts?: Record<string, number> }).parts,
+  };
   const machine = getMachine(recipe.machine_id, version);
 
   const machineCost = machine

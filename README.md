@@ -3,7 +3,7 @@
 A fan-made calculator and factory planner for the Roblox game **Industrialist**, for V1.0 and V1.1.
 
 **[Open the site](https://jawamencad.github.io/industrialist-planner-calculator/)**. There is nothing to install.
-This is version 0.2. See [what is new](CHANGELOG.md).
+This is version 0.3. See [what is new](CHANGELOG.md).
 
 > [!WARNING]
 > V1.1 machines and recipes are **experimental**. Check them in the game before you rely on them.
@@ -17,6 +17,7 @@ This is version 0.2. See [what is new](CHANGELOG.md).
 - Build a production line from recipes and see flows, shortages, power, pollution and cost.
 - Let it work out the machine counts for a target.
 - Get a list of whole machines to build, with their settings.
+- Start from a ready V1.1 coal or nuclear power plant, with the most efficient turbine picked for its steam.
 
 **2D planner**
 - Turn the line into machines, pipes and poles on a grid with one click, or place everything by hand.

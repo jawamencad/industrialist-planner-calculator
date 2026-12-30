@@ -1,4 +1,7 @@
 import { useEffect, useState } from 'react';
+import { newDesign } from '../data/designs';
+import { emptyLine } from '../line/model';
+import { lineOf, SETUPS, type Setup } from '../plants/setups';
 import { deleteDesign, listDesigns } from '../state/db';
 import { flushSave, usePlanner } from '../state/store';
 import { Dialog } from './Dialog';
@@ -10,11 +13,21 @@ export function DesignsDialog({ onClose }: { onClose: () => void }) {
   const [list, setList] = useState<Entry[] | null>(null);
   const [asking, setAsking] = useState<string | null>(null);
   const current = usePlanner((s) => s.design.id);
-  const { openStored, notify } = usePlanner.getState();
+  const { openStored, openDesign, notify } = usePlanner.getState();
+  const begin = async (s: Setup) => {
+    await openDesign({ ...newDesign(s.version, s.name), line: { ...emptyLine(), ...lineOf(s) } });
+    notify(`${s.name} is open as a new design. In the planner, Generate builds it and Optimize makes it compact.`);
+    onClose();
+  };
   const load = () => flushSave().then(listDesigns).then(setList, (e: Error) => { setList([]); notify(`Your designs could not be read. ${e.message}`, true); });
   useEffect(() => { void load(); }, []);
   return (
     <Dialog title="Designs" onClose={onClose}>
+      <h3>Ready power plants</h3>
+      <ul className="designs">
+        {SETUPS.map((s) => <li key={s.id}><span><b>{s.name}</b><small>V{s.version}. {s.summary}</small></span><button onClick={() => void begin(s)}>Use</button></li>)}
+      </ul>
+      <h3>Your designs</h3>
       <p className="muted">Designs are kept in this browser. Export one to keep a copy as a file.</p>
       {list && !list.length && <p>No saved designs yet. A design is saved from its first change.</p>}
       <ul className="designs">

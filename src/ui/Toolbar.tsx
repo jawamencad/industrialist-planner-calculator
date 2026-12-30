@@ -4,6 +4,7 @@ import { useLine } from '../state/line';
 import { usePlanner } from '../state/store';
 import { DesignsDialog } from './DesignsDialog';
 import { Help } from './Help';
+import { Info } from './Info';
 import { Visits } from './Visits';
 
 /** Choices for the current tool. They sit on top of the grid, so the grid never moves. */
@@ -30,7 +31,7 @@ export function ToolOptions() {
 
 export function Toolbar() {
   const s = usePlanner(), listing = useLine((l) => l.listing);
-  const [dialog, setDialog] = useState<'designs' | 'help' | null>(null);
+  const [dialog, setDialog] = useState<'designs' | 'help' | 'info' | null>(null);
   const file = useRef<HTMLInputElement>(null);
   const download = () => {
     const url = URL.createObjectURL(new Blob([s.exportText()], { type: 'application/json' }));
@@ -56,8 +57,10 @@ export function Toolbar() {
         {s.view === 'calculator' && <button aria-pressed={listing} onClick={(e) => { useLine.setState({ listing: !listing }); e.currentTarget.blur(); }} title="Whole machines to build, with their settings">Build list</button>}
         <Visits />
         <button onClick={() => setDialog('help')}>Help</button>
+        <button onClick={() => setDialog('info')}>Info</button>
       </div>
       {dialog === 'designs' && <DesignsDialog onClose={() => setDialog(null)} />}
+      {dialog === 'info' && <Info onClose={() => setDialog(null)} />}
       {dialog === 'help' && <Help onClose={() => setDialog(null)} />}
     </header>
   );

@@ -1,10 +1,12 @@
 import { move, partShape, placedEnds } from '../engine/geometry';
 import type { Connection, Outside, PartDef, PlacedPart, Point, PortRef, ProductType, Rotation, Side } from '../engine/types';
-import { back, DX, DY, type Net, type Router, type TreeNode } from './router';
+import { back, DX, DY, type Net, type Pass, type Router, type TreeNode } from './router';
 
 type Catalog = ReadonlyMap<string, PartDef>;
 export const SIDES: Side[] = ['top', 'right', 'bottom', 'left'];
 const styleOf = (net: { width: number; type: ProductType }) => (net.width === 2 ? 'large_4' : net.type === 'Item' ? 'item_3' : 'fluid_3');
+
+export const passName = (type: ProductType) => `pipe_large_4_${type === 'Item' ? 'item' : 'fluid'}_passthrough`;
 
 /** Straight pipes for a length, longest first. */
 export function cut(length: number): number[] {
@@ -23,6 +25,8 @@ function square(sides: number[]): { piece: string; rotation: Rotation } {
   return { piece: 'turn', rotation: ((first + 3) % 4) as Rotation };
 }
 
+/** Makes room in pipes that were already there: for a crossing, and for passthroughs. */
+export interface Opener { cross: (x: number, y: number, other: ProductType) => PlacedPart; pass: (list: Pass[]) => PlacedPart[] }
 export interface Built { parts: PlacedPart[]; connections: Connection[]; outside: Outside[] }
 
 /** Whether tier 1 pipes can carry a net. Their intersections are too large to fit in. */
@@ -36,7 +40,7 @@ function isSlow(router: Router, net: Net): boolean {
 }
 
 /** Turns routed nets into pipe pieces and the connections between them. */
-export function buildPipes(router: Router, nets: Net[], catalog: Catalog, offset: Point, id: (prefix: string) => string, open?: (x: number, y: number, other: ProductType) => PlacedPart, cheap = false): Built {
+export function buildPipes(router: Router, nets: Net[], catalog: Catalog, offset: Point, id: (prefix: string) => string, open?: Opener, cheap = false): Built {
   const parts: PlacedPart[] = [], connections: Connection[] = [], outside: Outside[] = [];
   const crossings = new Map<number, PlacedPart>();
   const add = (partId: string, x: number, y: number, rotation: Rotation): PlacedPart => {
@@ -51,6 +55,17 @@ export function buildPipes(router: Router, nets: Net[], catalog: Catalog, offset
     part: part.id, port: lanes.get(`${part.id}|${net.id}`)?.get(side) ?? partShape(catalog.get(part.partId)!, part.rotation).ends.find((e) => e.side === SIDES[side])!.port.id,
   });
   const typeOf = new Map(nets.map((n) => [n.id, n.type]));
+  // Large pipes with something running through them. Each passthrough covers 4 by 2 tiles.
+  const passes = new Map<number, PlacedPart>(), wanted = router.passthroughs(), old = wanted.filter((p) => p.owner < 0), opened = old.length && open ? open.pass(old) : [];
+  for (const p of wanted) {
+    const part = p.owner < 0 ? opened[old.indexOf(p)]! : add(passName(p.type), p.x, p.y, p.across ? 0 : 1);
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 2; j++) passes.set((p.y + (p.across ? j : i)) * router.w + p.x + (p.across ? i : j), part);
+  }
+  /** The end of a passthrough for a small pipe that meets it at this tile. */
+  const smallEnd = (part: PlacedPart, side: number, x: number, y: number): PortRef => {
+    const on = (e: { tiles: Point[] }) => e.tiles.some((t) => (side % 2 ? t.y + part.y - offset.y === y : t.x + part.x - offset.x === x));
+    return { part: part.id, port: partShape(catalog.get(part.partId)!, part.rotation).ends.find((e) => e.port.lane !== 'main' && e.side === SIDES[side] && on(e))!.port.id };
+  };
   /** An intersection for two pipes that do not simply cross. As many ends as possible are where the pipes go on. */
   const share = (x: number, y: number): PlacedPart => {
     const key = y * router.w + x, ids = [router.owner[key]!, router.under[key]!], types = ids.map((i) => typeOf.get(i)!), sides = ids.map((i) => router.sidesAt(i, x, y));
@@ -85,7 +100,7 @@ export function buildPipes(router: Router, nets: Net[], catalog: Catalog, offset
     const key = y * router.w + x, old = crossings.get(key);
     if (old) return old;
     // A pipe that was already there has a negative number.
-    if (open && (router.owner[key]! < 0 || router.under[key]! < 0)) { const made = open(x, y, net.type); crossings.set(key, made); return made; }
+    if (open && (router.owner[key]! < 0 || router.under[key]! < 0)) { const made = open.cross(x, y, net.type); crossings.set(key, made); return made; }
     if (router.diveAt(x, y)) { const part = dive(x, y); crossings.set(key, part); return part; }
     if (router.isShared(x, y)) { const part = share(x, y); crossings.set(key, part); return part; }
     const across = typeOf.get(router.owner[key]!)!, down = typeOf.get(router.under[key]!)!;
@@ -137,13 +152,23 @@ export function buildPipes(router: Router, nets: Net[], catalog: Catalog, offset
       const tail = isStraight(node) ? null : node;
       // Distances along the line, counted in whole tiles from the start of the first block.
       const begin = inside ? 0 : size, end = length + (tail ? 0 : size);
-      const pieces: PlacedPart[] = [], across = dir % 2 === 1;
+      const pieces: PlacedPart[] = [], small = new Map<PlacedPart, Point>(), across = dir % 2 === 1;
       /** Top-left tile of the part that covers `from` to `to`. */
       const corner = (from: number, to: number): Point => { const a = step(from), n = to - from; return { x: DX[dir]! < 0 ? a.x + size - n : a.x, y: DY[dir]! < 0 ? a.y + size - n : a.y }; };
       const straight = (from: number, to: number) => { for (const l of lengths(to - from)) { const c = corner(from, from + l); pieces.push(add(`pipe_${style}_${PIECE[l]!}`, c.x, c.y, across ? 0 : 1)); from += l; } };
       let from = begin;
       for (let t = begin; t < end; t++) {
-        const c = corner(t, t + 1);
+        const c = corner(t, t + 1), pass = passes.get(c.y * router.w + c.x);
+        if (pass) {
+          straight(from, t);
+          // Going through the same one twice needs a piece for each time.
+          const piece = size === 1 && small.has(pass) ? { ...pass } : pass;
+          pieces.push(piece);
+          if (size === 1) small.set(piece, c);
+          from = t + (size === 1 ? 2 : 4);
+          t = from - 1;
+          continue;
+        }
         if (!router.isCrossing(c.x, c.y)) continue;
         straight(from, t);
         const block = corner(t, t + size);
@@ -152,9 +177,10 @@ export function buildPipes(router: Router, nets: Net[], catalog: Catalog, offset
         t = from - 1;
       }
       straight(from, end);
+      const meet = (p: PlacedPart, side: number): PortRef => { const at = small.get(p); return at ? smallEnd(p, side, at.x, at.y) : endOn(net, p, side); };
       let before = head;
-      for (const p of pieces) { if (before) link(before, endOn(net, p, back(dir)), flow); before = endOn(net, p, dir); }
-      if (headKey !== null) finish(headKey, endOn(net, pieces[0]!, back(dir)), flow);
+      for (const p of pieces) { if (before) link(before, meet(p, back(dir)), flow); before = meet(p, dir); }
+      if (headKey !== null) finish(headKey, meet(pieces[0]!, back(dir)), flow);
       if (tail) link(before!, endOn(net, blocks.get(tail)!, back(dir)), flow);
       else finish(node.sides[dir]!.terminal!, before!, -flow);
       flow = 0;
@@ -205,6 +231,39 @@ export function openPipe(parts: PlacedPart[], connections: Connection[], target:
   }
   parts.splice(parts.indexOf(target), 1, ...pieces);
   return middle;
+}
+
+/**
+ * Puts passthroughs into straight large pipes that are already there. The pieces they touch are cut again.
+ * Returns the passthroughs in the order of the list.
+ */
+export function openLarge(parts: PlacedPart[], connections: Connection[], list: Pass[], offset: Point, catalog: Catalog, id: (prefix: string) => string, outside: Outside[] = []): PlacedPart[] {
+  return list.map((pass) => {
+    const x = pass.x + offset.x, y = pass.y + offset.y, { across } = pass, lengthOf = (p: PlacedPart) => catalog.get(p.partId)!.size.x, at = (p: PlacedPart) => (across ? p.x : p.y), start = across ? x : y;
+    const hit = parts.filter((p) => /^pipe_large_4_(short|medium|long)$/.test(p.partId) && (p.rotation % 2 === 0) === across && (across ? p.y === y : p.x === x) && at(p) < start + 4 && at(p) + lengthOf(p) > start).sort((a, b) => at(a) - at(b));
+    const first = at(hit[0]!), last = at(hit.at(-1)!) + lengthOf(hit.at(-1)!), pieces: PlacedPart[] = [];
+    const add = (partId: string, from: number) => { const p: PlacedPart = { id: id('p'), partId, x: across ? from : x, y: across ? y : from, rotation: across ? 0 : 1 }; pieces.push(p); return p; };
+    const straight = (from: number, to: number) => { for (const l of cut(to - from)) { add(`pipe_large_4_${PIECE[l]!}`, from); from += l; } };
+    straight(first, start);
+    const made = add(passName(pass.type), start);
+    straight(start + 4, last);
+    const ends = (p: PlacedPart) => { const all = placedEnds(p, catalog.get(p.partId)!), find = (s: Side): PortRef => ({ part: p.id, port: all.find((e) => e.side === s && e.port.width >= 2)!.port.id }); return across ? [find('left'), find('right')] : [find('top'), find('bottom')]; };
+    const same = (r: PortRef, o: PortRef) => r.part === o.part && r.port === o.port, gone = new Set(hit.map((p) => p.id));
+    // Which way it flows, and what: read from any connection of the old pieces.
+    const lows = hit.map((p) => ends(p)[0]!), old = connections.filter((c) => gone.has(c.from.part) || gone.has(c.to.part)), sample = old[0];
+    const forward = !sample || (gone.has(sample.to.part) ? lows.some((e) => same(e, sample.to)) : !lows.some((e) => same(e, sample.from)));
+    for (let i = connections.length - 1; i >= 0; i--) if (gone.has(connections[i]!.from.part) && gone.has(connections[i]!.to.part)) connections.splice(i, 1);
+    const head = ends(hit[0]!)[0]!, tail = ends(hit.at(-1)!)[1]!, newHead = ends(pieces[0]!)[0]!, newTail = ends(pieces.at(-1)!)[1]!;
+    const swap = (r: PortRef) => (same(r, head) ? newHead : same(r, tail) ? newTail : r);
+    for (const c of connections) { c.from = swap(c.from); c.to = swap(c.to); }
+    for (const [i, o] of outside.entries()) outside[i] = { ...o, at: swap(o.at) };
+    for (let i = 1; i < pieces.length; i++) {
+      const a = ends(pieces[i - 1]!)[1]!, b = ends(pieces[i]!)[0]!;
+      connections.push({ id: id('c'), from: forward ? a : b, to: forward ? b : a, ...(sample?.productId ? { productId: sample.productId } : {}), ...(sample?.flow === undefined ? {} : { flow: sample.flow }) });
+    }
+    parts.splice(0, parts.length, ...parts.filter((p) => !gone.has(p.id)), ...pieces);
+    return made;
+  });
 }
 
 export const tilesOf = (part: PlacedPart, def: PartDef) => partShape(def, part.rotation).tiles.map((t) => move(t, part));

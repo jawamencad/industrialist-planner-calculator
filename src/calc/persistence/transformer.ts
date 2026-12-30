@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Copied from the Industrialist Calculator (MIT) by tools/import-engine.mjs. Do not edit here.
+import { adoptSetup } from '../../plants/steam';
 import type { Edge } from '@xyflow/react';
 import { isGroupNode, isRecipeNode } from '../types/nodes';
 import type { CanvasNode } from '../types/nodes';
@@ -363,7 +364,7 @@ export function deserializeCanvas(
         machineCountConstraint: savedNode.machineCountConstraint,
         inputOrder: savedNode.inputOrder,
         outputOrder: savedNode.outputOrder,
-        settings: savedNode.settings,
+        settings: adoptSetup(savedNode.recipeId, savedNode.settings),
         isTarget: savedNode.isTarget,
         groupId: savedNode.groupId,
       },

@@ -4,8 +4,10 @@ import type { PartDef, PlacedPart, ProductPort, Rotation } from '../engine/types
 type Catalog = ReadonlyMap<string, PartDef>;
 /** The settings of the calculator's Tree Farm. */
 export interface FarmSpec { controller: string; tree: string; trees: number; harvesters: number; sprinklers: number; outputs: number }
+/** Several parts that are laid out as if they were one machine. `ends` says which part has each end. */
+export interface Assembled { def: PartDef; parts: PlacedPart[]; ends: Map<string, { part: string; port: string }> }
 /** A farm as if it were one machine. `parts` are its real parts, and `ends` says which part has each end. */
-export interface Farm { def: PartDef; parts: PlacedPart[]; ends: Map<string, { part: string; port: string }>; water: string; logs: { port: string; share: number }[] }
+export interface Farm extends Assembled { water: string; logs: { port: string; share: number }[] }
 
 export function farmSpec(settings: Record<string, unknown>): FarmSpec {
   // The defaults of the calculator's recipe.
@@ -145,8 +147,8 @@ export function buildFarm(spec: FarmSpec, catalog: Catalog, name: string): Farm 
   return { def, parts, ends, water: 'water', logs: share.map((s, k) => ({ port: `logs_${k}`, share: s })).filter((l) => l.share > 0) };
 }
 
-/** The real parts of a placed farm. */
-export function unfold(farm: Farm, placed: PlacedPart, catalog: Catalog): PlacedPart[] {
+/** The real parts of something that was placed as one machine. */
+export function unfold(farm: Assembled, placed: PlacedPart, catalog: Catalog): PlacedPart[] {
   return farm.parts.map((p) => {
     let { x, y } = p, s = rotatedSize(catalog.get(p.partId)!.size, p.rotation), high = farm.def.size.y, wide = farm.def.size.x;
     for (let i = 0; i < placed.rotation; i++) { [x, y] = [high - y - s.y, x]; s = { x: s.y, y: s.x }; [wide, high] = [high, wide]; }

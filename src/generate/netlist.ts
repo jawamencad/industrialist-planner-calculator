@@ -2,12 +2,13 @@ import { boundsOf, partBox, rotateGroup } from '../engine/edit';
 import { edgeDistance, findPort, middleOf, partShape, placedEnds, placedNodes } from '../engine/geometry';
 import { RULES } from '../engine/rules';
 import type { Connection, Layout, Outside, PartDef, PlacedPart, PortRef, ProductType, Rotation, Wire } from '../engine/types';
-import type { Demand } from './power';
+import { TRANSFORMER, type Demand } from './power';
+import { turbineJoints } from './turbine';
 import { turnRows, type Hop, type Lane, type Rows } from './rows';
 
 type Catalog = ReadonlyMap<string, PartDef>;
-/** Pieces that only lead a pipe on. Converters, valves and passthroughs count as machines here. */
-export const isPiece = (p: PlacedPart, catalog: Catalog) => catalog.get(p.partId)?.kind === 'pipe' && /_(short|medium|long|turn|junction|section|intersection)$/.test(p.partId);
+/** Pieces that only lead a pipe on. Converters and valves count as machines here. */
+export const isPiece = (p: PlacedPart, catalog: Catalog) => catalog.get(p.partId)?.kind === 'pipe' && /_(short|medium|long|turn|junction|section|intersection|passthrough)$/.test(p.partId);
 
 /** An end that a network of pipes has to reach. Without `ref` it is a place at the edge. */
 export interface NetEnd { key: string; ref?: PortRef; way: 'in' | 'out'; name: string; amount: number }
@@ -25,6 +26,17 @@ export interface Netlist {
 }
 
 export const refKey = (r: PortRef) => `${r.part}|${r.port}`;
+
+/** Transformers that stand between poles, as the generator places them. Like poles, they go wherever the power needs them. */
+export function relaysOf(layout: Layout, catalog: Catalog): Set<string> {
+  const poles = new Set(layout.parts.filter((p) => catalog.get(p.partId)?.pole).map((p) => p.id)), found = new Set(layout.parts.filter((p) => p.partId === TRANSFORMER && !p.step && !p.locked).map((p) => p.id)), into = new Set<string>(), out = new Set<string>();
+  for (const w of layout.wires) {
+    if (found.has(w.from.part)) { if (poles.has(w.to.part)) out.add(w.from.part); else found.delete(w.from.part); }
+    if (found.has(w.to.part)) { if (poles.has(w.from.part)) into.add(w.to.part); else found.delete(w.to.part); }
+  }
+  for (const c of layout.connections) { found.delete(c.from.part); found.delete(c.to.part); }
+  return new Set([...found].filter((p) => into.has(p) && out.has(p) && layout.wires.every((w) => w.to.part !== p || (findPort(catalog.get(TRANSFORMER)!, w.to.port) as { power_type?: string }).power_type === 'HV')));
+}
 
 /** Parts that automatic tools must not touch: locked ones, and those in a locked area. */
 export function lockedParts(layout: Layout, catalog: Catalog): Set<string> {
@@ -52,7 +64,9 @@ export function readLayout(layout: Layout, catalog: Catalog): Netlist {
     const port = findPort(d, r.port);
     return `${p.id}|${d.joinedLanes ? '' : port?.type === 'product' ? (port.lane ?? '') : ''}`;
   };
-  const isPole = (id: string) => !!defOf(id)?.pole;
+  const relays = relaysOf(layout, catalog);
+  for (const id of fixed) relays.delete(id);
+  const isPole = (id: string) => !!defOf(id)?.pole || relays.has(id);
   const lanes = new Sets(), devices = new Sets(), used = new Set<string>();
   const direct: Connection[] = [], pairs: Connection[] = [];
   for (const c of layout.connections) {
@@ -72,6 +86,9 @@ export function readLayout(layout: Layout, catalog: Catalog): Netlist {
     const near = heads.map((c) => ({ c, away: edgeDistance(c.at, f.p, f.def) })).sort((a, b) => a.away - b.away)[0];
     if (near && (near.away <= near.c.def.reach! + 1e-9 || (f.p.step && f.p.step === near.c.p.step))) devices.join(near.c.p.id, f.p.id);
   }
+
+  // The parts of a turbine only work end to end.
+  for (const [a, b] of turbineJoints(solid, catalog)) devices.join(a, b);
 
   const nets = new Map<string, { links: Connection[]; marks: Outside[]; pieces: Set<string> }>();
   const net = (lane: string) => { const r = lanes.root(lane); let n = nets.get(r); if (!n) nets.set(r, (n = { links: [], marks: [], pieces: new Set() })); return n; };
@@ -132,7 +149,7 @@ export function readLayout(layout: Layout, catalog: Catalog): Netlist {
     for (const e of [a, b]) { const old = into.ends.find((x) => x.key === e.key); if (old) old.amount += e.amount; else into.ends.push(e); }
   }
   // A converter belongs to the one machine it stands in front of.
-  for (const p of plans) if (p.width === 2 && p.ends.length === 2 && p.ends.every((e) => e.ref)) devices.join(p.ends[0]!.ref!.part, p.ends[1]!.ref!.part);
+  for (const p of plans) if (p.width === 2 && p.ends.length === 2 && p.ends.every((e) => e.ref) && p.ends.some((e) => parts.get(e.ref!.part)!.partId === 'pipe_large_4_converter')) devices.join(p.ends[0]!.ref!.part, p.ends[1]!.ref!.part);
   const stays = new Set([...stay].map((r) => devices.root(r)));
   const groups = new Map<string, PlacedPart[]>();
   for (const p of solid) { const r = devices.root(p.id), g = groups.get(r); if (g) g.push(p); else groups.set(r, [p]); }

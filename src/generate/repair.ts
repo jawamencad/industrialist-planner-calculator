@@ -2,14 +2,14 @@ import { distance, endDistance, endsTouch, findPort, partShape, placedEnds, plac
 import { RULES } from '../engine/rules';
 import type { Connection, Layout, Outside, PartDef, PlacedPart, Point, PortRef, ProductType, Report, Wire } from '../engine/types';
 import { frontOf } from './generate';
-import { buildPipes, openPipe, SIDES, tilesOf } from './pipes';
+import { buildPipes, openLarge, openPipe, SIDES, tilesOf } from './pipes';
 import { powerUp, type Demand } from './power';
 import { lockedParts } from './netlist';
-import { Router, type Dir, type Net, type Terminal } from './router';
+import { Router, type Dir, type Net, type Pass, type Terminal } from './router';
 
 type Catalog = ReadonlyMap<string, PartDef>;
-/** Pieces that only lead a pipe on. Converters, valves and passthroughs stay where they are. */
-const PIECE = /_(short|medium|long|turn|junction|section|intersection)$/;
+/** Pieces that only lead a pipe on. Converters and valves stay where they are. */
+const PIECE = /_(short|medium|long|turn|junction|section|intersection|passthrough)$/;
 const MARGIN = 12;
 const refKey = (r: PortRef) => `${r.part}/${r.port}`;
 
@@ -190,6 +190,24 @@ function rerouteAfter(before: Layout, moved: Layout, ids: ReadonlySet<string>, c
     if (!lost.length) { kept.push(p); continue; }
     const other = own.find((k) => !broken.has(root(k)));
     if (!other) continue;
+    if (/_passthrough$/.test(p.partId)) {
+      const shape = placedEnds(p, defOf(p)), stays = (lane: string) => own.some((k) => k.endsWith(`|${lane}`) && !broken.has(root(k)));
+      const turn = (piece: string, lanes: string[], at: Point, name: string, rotation: PlacedPart['rotation']) => {
+        const next: PlacedPart = { id: name, partId: piece, ...at, rotation }, on = new Map(placedEnds(next, catalog.get(piece)!).map((x) => [x.side, x.port.id])), was = new Map(shape.filter((x) => lanes.includes(x.port.lane ?? '')).map((x) => [x.port.id, x.side]));
+        const swap = (r: PortRef): PortRef => (r.part === p.id && was.has(r.port) ? { part: name, port: on.get(was.get(r.port)!)! } : r);
+        for (const c of connections) { c.from = swap(c.from); c.to = swap(c.to); }
+        for (const [i, o] of outside.entries()) outside[i] = { ...o, at: swap(o.at) };
+        kept.push(next);
+      };
+      if (stays('main')) {
+        // Without anything that runs through it, a plain pipe does.
+        if (stays('small_1') || stays('small_2')) kept.push(p); else turn('pipe_large_4_long', ['main'], { x: p.x, y: p.y }, p.id, p.rotation);
+      } else for (const lane of ['small_1', 'small_2']) if (stays(lane)) {
+        const ends = shape.filter((x) => x.port.lane === lane), tiles = ends.flatMap((x) => x.tiles), style = ends[0]!.port.product_type === 'Item' ? 'item' : 'fluid';
+        turn(`pipe_${style}_3_medium`, [lane], { x: Math.min(...tiles.map((t) => t.x)), y: Math.min(...tiles.map((t) => t.y)) }, id('p'), p.rotation % 2 ? 0 : 1);
+      }
+      continue;
+    }
     const lane = other.slice(other.lastIndexOf('|') + 1), e = placedEnds(p, defOf(p)).find((x) => (x.port.lane ?? '') === lane)!, large = e.port.width >= 2;
     // Where the other pipe turns or shares the tile, the intersection stays.
     const sides = placedEnds(p, defOf(p)).filter((x) => (x.port.lane ?? '') === lane), at = connections.filter((c) => [c.from, c.to].some((r) => r.part === p.id));
@@ -208,11 +226,20 @@ function rerouteAfter(before: Layout, moved: Layout, ids: ReadonlySet<string>, c
   for (const list of tiles.values()) for (const t of list) { x0 = Math.min(x0, t.x); y0 = Math.min(y0, t.y); x1 = Math.max(x1, t.x); y1 = Math.max(y1, t.y); }
   const offset: Point = { x: x0 - MARGIN, y: y0 - MARGIN }, router = new Router(x1 - x0 + 1 + 2 * MARGIN, y1 - y0 + 1 + 2 * MARGIN);
   let standing = 0;
+  // Straight large pipes that lie in one line are one pipe, as a passthrough can stand anywhere on it.
+  const line = new Map<string, number>(), straights = new Map([...tiles.keys()].filter((p) => !fixed.has(p.id) && /^pipe_large_4_(short|medium|long)$/.test(p.partId)).map((p) => [p.id, p]));
+  if (straights.size) {
+    const next = new Map<string, string[]>(), join = (a: string, b: string) => { const l = next.get(a); if (l) l.push(b); else next.set(a, [b]); };
+    for (const c of connections) { const a = straights.get(c.from.part), b = straights.get(c.to.part); if (a && b && a.rotation % 2 === b.rotation % 2 && meets(new Map([[a.id, a], [b.id, b]]), c)) { join(a.id, b.id); join(b.id, a.id); } }
+    for (const start of straights.keys()) { if (line.has(start)) continue; const n = ++standing, open = [start]; line.set(start, n); for (const k of open) for (const o of next.get(k) ?? []) if (!line.has(o)) { line.set(o, n); open.push(o); } }
+  }
+  let piece = 0;
   for (const [p, list] of tiles) {
     // Only tier 3 and large pipes have intersections that fit in.
     const straight = !fixed.has(p.id) && /_(3|4)_(short|medium|long)$/.test(p.partId);
-    const n = straight ? ++standing : 0;
-    for (const t of list) if (straight) router.fix(n, t.x - offset.x, t.y - offset.y, p.rotation % 2 === 0, p.partId.includes('large') ? 2 : 1); else router.block(t.x - offset.x, t.y - offset.y);
+    const n = straight ? (line.get(p.id) ?? ++standing) : 0;
+    piece++;
+    for (const t of list) if (straight) router.fix(n, t.x - offset.x, t.y - offset.y, p.rotation % 2 === 0, p.partId.includes('large') ? 2 : 1, piece); else router.block(t.x - offset.x, t.y - offset.y);
   }
 
   for (const a of moved.areas ?? []) for (let y = Math.max(a.y, offset.y); y < Math.min(a.y + a.height, offset.y + router.h); y++) for (let x = Math.max(a.x, offset.x); x < Math.min(a.x + a.width, offset.x + router.w); x++) router.block(x - offset.x, y - offset.y);
@@ -242,11 +269,12 @@ function rerouteAfter(before: Layout, moved: Layout, ids: ReadonlySet<string>, c
     products.set(net.id, { product: first.product, known: list.every((e) => e.known) });
   }
   router.run(nets, 2);
+  const pass = (list: Pass[]) => openLarge(kept, connections, list, offset, catalog, id, outside);
   const cross = (x: number, y: number, other: ProductType): PlacedPart => {
     const at = { x: x + offset.x, y: y + offset.y }, target = kept.find((p) => isPiece(p) && tilesOf(p, defOf(p)).some((t) => t.x === at.x && t.y === at.y))!;
     return openPipe(kept, connections, target, at, other, catalog, id, outside);
   };
-  const built = buildPipes(router, nets, catalog, offset, id, cross);
+  const built = buildPipes(router, nets, catalog, offset, id, { cross, pass });
   for (const o of built.outside) {
     if (o.amount < 100 * TRACE) o.amount = 0;
     // The mark keeps its name and place in the list.

@@ -82,7 +82,7 @@ function calculateOutputTemperatures(
   return {
     waterOutput: waterTemp + effectiveness * (flowMin / coldFlowEffective) * temperatureDifference,
     coolantOutput:
-      coolantTemp - effectiveness * (flowMin / coolantFlow) * temperatureDifference - 40,
+      0.9 * coolantTemp - effectiveness * (flowMin / coolantFlow) * temperatureDifference,
   };
 }
 

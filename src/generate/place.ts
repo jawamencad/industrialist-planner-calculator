@@ -5,6 +5,8 @@ import type { PartDef, Point, Rotation } from '../engine/types';
 export interface Group { key: string; def: PartDef; count: number; layer: number; inputs: string[]; outputs: string[]; docks: Dock[];
   /** Stands right before or after this other group. */
   near?: { key: string; after: boolean };
+  /** Tiles that stay free below each one. */
+  below?: number;
 }
 /** A converter in front of each machine, for one of its large ends. `nth` of `of` such ends. */
 export interface Dock { key: string; def: PartDef; port: string; nth: number; of: number }
@@ -41,7 +43,7 @@ function extent(g: Group, rotation: Rotation) {
   const docks = docked(g, rotation), tiles = [...partShape(g.def, rotation).tiles, ...docks.flatMap((d) => d.tiles)];
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const t of tiles) { x0 = Math.min(x0, t.x); y0 = Math.min(y0, t.y); x1 = Math.max(x1, t.x + 1); y1 = Math.max(y1, t.y + 1); }
-  return { docks, x0, y0, width: x1 - x0, height: y1 - y0 };
+  return { docks, x0, y0, width: x1 - x0, height: y1 - y0 + (g.below ?? 0) };
 }
 
 /** The turn that has inputs on the left and outputs on the right. */

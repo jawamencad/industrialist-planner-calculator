@@ -5,6 +5,7 @@ import { defineConfig } from 'vite';
 export default defineConfig({
   // Relative, so the built site works locally and from a sub-folder address.
   base: './',
+  define: { __BUILT__: JSON.stringify(new Date().toISOString()) },
   // The calculator relies on the React Compiler for its speed.
   plugins: [react(), babel({ include: /src[\\/]calc[\\/].*\.tsx?$/, presets: [reactCompilerPreset()] })],
   worker: { format: 'es' },

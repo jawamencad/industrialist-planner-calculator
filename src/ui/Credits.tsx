@@ -16,6 +16,7 @@ export const Credits = () => (
     <p className="muted">
       Unofficial, non-commercial fan tool, not affiliated with Mamytema Studios. Game names, recipes and values belong to them. Pictures and some
       values come from the <Link to="https://industrialist.miraheze.org">Industrialist Wiki</Link> (<Link to="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</Link>).
+      The coal plant setup follows a <Link to="https://www.youtube.com/watch?v=eeT-B0NexpM">tutorial by Fizzy Gamer</Link>.
       Licences: <Link to="./LICENSE-calculator.txt">calculator</Link>, <Link to="./scip/THIRD_PARTY_LICENSES.txt">solver</Link>, <Link to="./licenses.md">other software</Link>.
     </p>
   </>
