@@ -5,6 +5,8 @@ import { checkLayout, type Analysis } from '../engine/checker';
 import { addClip, endPoint, partBox, pipeAt, pipeRun, sameRef, TileIndex, wireNodes, type Box, type Clip } from '../engine/edit';
 import { endsTouch, placedEnds, placedNodes, rotatedSize } from '../engine/geometry';
 import { rate as exactly, splitting } from '../engine/guide';
+import { innerBox } from '../engine/border';
+import { paintOf } from '../engine/paint';
 import { joinNodes, moveArrow, nodesOf, sameArrows, type Piped, type PipeNode } from '../engine/piping';
 import { traceLayout, type Flow, type Trace } from '../engine/trace';
 import type { Area, Connection, Layout, PartDef, PlacedPart, Point, PortRef, ProductPort } from '../engine/types';
@@ -14,7 +16,7 @@ import { drawNodes, COLORS, isValve, laneLines, nodeSize, PIPE_COLORS, pipeNode,
 import { useLayers } from '../state/layers';
 import { THEME_EVENT } from '../ui/theme';
 
-interface Shown { part: PlacedPart; def: PartDef | undefined; box: Container; label?: BitmapText }
+interface Shown { part: PlacedPart; def: PartDef | undefined; box: Container; label?: BitmapText; paint?: string }
 const MIN_ZOOM = 1.5, MAX_ZOOM = 90;
 const isTyping = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 const distanceToLine = (p: Point, a: Point, b: Point) => {
@@ -28,6 +30,7 @@ type Gesture =
   | { kind: 'move'; from: Point; id: string; moved: boolean; ids: ReadonlySet<string>; offset: Point }
   | { kind: 'box'; from: Point; to: Point; lock?: boolean }
   | { kind: 'pipe'; from: Point; to: Point }
+  | { kind: 'paint'; last: string; at: Point; /** The layout before the stroke. */ from: Layout }
   /** Leads a new arrow from a node, or one end of an arrow to another node. */
   | { kind: 'arrow'; from: Spot; start: Point; move?: { id: string; which: 'from' | 'to' } };
 interface Spot { node: PipeNode; at: Point }
@@ -216,6 +219,12 @@ export class Scene {
       } else { pan(true); return; }
       this.look(null);
     }
+    else if (s.tool === 'paint') {
+      const at = this.pipeEnd(p);
+      if (!at) { pan(true); return; }
+      this.gesture = { kind: 'paint', last: `${at.part}|${at.port}`, at: p, from: s.design.layout };
+      s.paint(at);
+    }
     else if (s.tool === 'lock') this.gesture = { kind: 'box', from: p, to: p, lock: true };
     else if (s.tool !== 'select') pan(true);
     else if (e.shiftKey && !this.hit(p)) this.gesture = { kind: 'box', from: p, to: p };
@@ -241,6 +250,14 @@ export class Scene {
     } else if (g?.kind === 'move') {
       const offset = { x: Math.round(p.x - g.from.x), y: Math.round(p.y - g.from.y) };
       if (offset.x !== g.offset.x || offset.y !== g.offset.y) { g.offset = offset; g.moved = true; this.refresh(); }
+    } else if (g?.kind === 'paint') {
+      // Along the whole way, as a quick stroke jumps over pieces.
+      const n = Math.min(200, Math.ceil(Math.hypot(p.x - g.at.x, p.y - g.at.y) / 0.4));
+      for (let i = 1; i <= n; i++) {
+        const at = this.pipeEnd({ x: g.at.x + ((p.x - g.at.x) * i) / n, y: g.at.y + ((p.y - g.at.y) * i) / n }), key = at && `${at.part}|${at.port}`;
+        if (at && key !== g.last) { g.last = key!; const s = usePlanner.getState(); s.paint(at, s.design.layout !== g.from); }
+      }
+      g.at = p;
     } else if (g?.kind === 'box') g.to = p;
     else if (g?.kind === 'pipe') g.to = pipeAt(this.index, p, usePlanner.getState().pipeStyle).tile;
     const hover = this.describe(p);
@@ -253,6 +270,8 @@ export class Scene {
     const g = this.gesture, s = usePlanner.getState(), p = this.toWorld(e);
     this.gesture = null;
     if (!g) return;
+    // The stroke is done already.
+    if (g.kind === 'paint') { this.redraw(); return; }
     if (g.kind === 'arrow') {
       const target = this.spotAt(p), still = Math.hypot(p.x - g.start.x, p.y - g.start.y) < 0.15;
       if (g.move) { if (still) s.select([g.move.id]); else if (target) this.pipe(moveArrow(s.design.layout, s.catalog, g.move.id, g.move.which, target.node)); }
@@ -340,6 +359,7 @@ export class Scene {
     else if (key === 'c' || key === '3') run(() => s.setTool('connect'));
     else if (key === 'w' || key === '4') run(() => s.setTool('wire'));
     else if (key === 'l' || key === '5') run(() => s.setTool('lock'));
+    else if (key === 'b' || key === '6') run(() => s.setTool('paint'));
     else if (key === 'f') run(() => s.zoomTo(s.selection.size ? s.selection : undefined));
   }
 
@@ -366,16 +386,12 @@ export class Scene {
   /** Lights up the pipeline under the pointer and says what it carries. */
   private look(p: Point | null, e?: PointerEvent) {
     const s = usePlanner.getState(), clear = () => { this.lit = { key: '', flow: null, machine: null }; if (s.tip) usePlanner.setState({ tip: null }); };
-    if (!p || !e || (s.tool !== 'select' && s.tool !== 'connect')) { clear(); return; }
+    if (!p || !e || (s.tool !== 'select' && s.tool !== 'connect' && s.tool !== 'paint')) { clear(); return; }
     this.reindex();
     const end = this.index.end(p), top = this.index.part(p), part = end && s.catalog.get(end.part.partId)?.kind === 'machine' ? end.part : top, def = part && s.catalog.get(part.partId);
     if (!part || !def || (def.kind !== 'pipe' && def.kind !== 'machine')) { clear(); return; }
     let port = end?.part.id === part.id ? end.end.port.id : null;
-    if (def.kind === 'pipe') {
-      // The lane whose end is nearest, so that the two pipes of a crossing can be told apart.
-      let near = Infinity;
-      for (const q of placedEnds(part, def)) { const at = endPoint(q), d = Math.hypot(at.x - p.x, at.y - p.y); if (d < near) { near = d; port = q.port.id; } }
-    }
+    if (def.kind === 'pipe') port = this.nearEnd(part, def, p);
     const r = this.app.canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, key = `${part.id}|${port}`;
     if (key !== this.lit.key || this.traced?.layout !== s.design.layout) {
       const found = port ? this.trace().at({ part: part.id, port }) : null;
@@ -383,6 +399,20 @@ export class Scene {
       this.lit = { key, flow: s.tool === 'connect' ? null : (found?.flow ?? null), machine: def.kind === 'machine' ? part.id : null };
       usePlanner.setState({ tip: { ...(def.kind === 'pipe' ? this.pipeTip(part, def, found) : this.machineTip(part, def, port)), x, y, docked: this.camera.zoom >= CLOSE } });
     } else if (s.tip) usePlanner.setState({ tip: { ...s.tip, x, y } });
+  }
+
+  /** The end nearest to a point, so that the two pipes of a crossing can be told apart. */
+  private nearEnd(part: PlacedPart, def: PartDef, p: Point): string | null {
+    let near = Infinity, port: string | null = null;
+    for (const q of placedEnds(part, def)) { const at = endPoint(q), d = Math.hypot(at.x - p.x, at.y - p.y); if (d < near) { near = d; port = q.port.id; } }
+    return port;
+  }
+
+  /** The pipe under a point, by the nearest end of its piece. */
+  private pipeEnd(p: Point): PortRef | null {
+    this.reindex();
+    const part = this.index.part(p), def = part && usePlanner.getState().catalog.get(part.partId), port = part && def?.kind === 'pipe' ? this.nearEnd(part, def, p) : null;
+    return part && port ? { part: part.id, port } : null;
   }
 
   private productName(id: string | null) { return (id && usePlanner.getState().data?.products.find((x) => x.id === id)?.name) || 'Unknown product'; }
@@ -434,10 +464,12 @@ export class Scene {
   }
 
   private drawLit() {
-    const close = this.camera.zoom >= CLOSE;
+    const close = this.camera.zoom >= CLOSE, { tool, brush } = usePlanner.getState();
+    // With the paint tool, the light shows what a click would color. One piece gets a frame instead.
+    const light = tool === 'paint' ? (brush.color ? parseInt(brush.color.slice(1), 16) : COLORS.select) : COLORS.lit;
     this.glow.clear(); this.under.clear();
     const g = close ? this.under : this.glow, { flow, machine } = this.lit, s = usePlanner.getState(), by = this.byId(), px = U / this.camera.zoom;
-    if (flow && !this.gesture && useLayers.getState().pipes === 'show') {
+    if (flow && !this.gesture && !(tool === 'paint' && brush.scope === 'piece') && useLayers.getState().pipes === 'show') {
       const lines = () => {
         for (const { part, lane } of flow.lanes) {
           const p = by.get(part), def = p && s.catalog.get(p.partId);
@@ -450,21 +482,21 @@ export class Scene {
       };
       // Close by, the light stays behind the arrows and nodes.
       if (close) {
-        lines(); g.stroke({ width: 9, color: COLORS.lit });
+        lines(); g.stroke({ width: 9, color: light });
         // Only what is in view, as a line can have thousands of pieces.
         const v = this.view(), seen = (p: Point) => p.x > v.x - 6 && p.y > v.y - 6 && p.x < v.x + v.width && p.y < v.y + v.height;
         for (const { part, lane } of flow.lanes) { const p = by.get(part), def = p && s.catalog.get(p.partId); if (p && def?.kind === 'pipe' && seen(p)) drawNodes(g, def, p.rotation, lane, p); }
       }
       else {
-        lines(); g.stroke({ width: Math.max(26, 9 * px), color: COLORS.lit, alpha: 0.35, cap: 'round' });
-        lines(); g.stroke({ width: Math.max(9, 3 * px), color: COLORS.lit, cap: 'round' });
+        lines(); g.stroke({ width: Math.max(26, 9 * px), color: light, alpha: 0.35, cap: 'round' });
+        lines(); g.stroke({ width: Math.max(9, 3 * px), color: light, cap: 'round' });
       }
       for (const [list, color] of [[flow.from, COLORS.output], [flow.to, COLORS.input]] as const) for (const { ref } of list) {
         const p = by.get(ref.part), def = p && s.catalog.get(p.partId), end = p && def && placedEnds(p, def).find((x) => x.port.id === ref.port);
         if (!end) continue;
         const x = Math.min(...end.tiles.map((t) => t.x)), y = Math.min(...end.tiles.map((t) => t.y)), w = Math.max(...end.tiles.map((t) => t.x)) - x + 1, h = Math.max(...end.tiles.map((t) => t.y)) - y + 1, grow = Math.max(4, 2 * px);
-        g.rect(x * U - grow, y * U - grow, w * U + 2 * grow, h * U + 2 * grow).stroke({ width: close ? 3 * px : Math.max(6, 2.5 * px), color: close ? COLORS.lit : color });
-        if (!close) g.rect(x * U - grow, y * U - grow, w * U + 2 * grow, h * U + 2 * grow).stroke({ width: Math.max(2, px), color: COLORS.lit });
+        g.rect(x * U - grow, y * U - grow, w * U + 2 * grow, h * U + 2 * grow).stroke({ width: close ? 3 * px : Math.max(6, 2.5 * px), color: close ? light : color });
+        if (!close) g.rect(x * U - grow, y * U - grow, w * U + 2 * grow, h * U + 2 * grow).stroke({ width: Math.max(2, px), color: light });
       }
     }
     // Names at the ends of the machine, as in the game.
@@ -645,14 +677,16 @@ export class Scene {
   }
 
   private syncParts() {
-    const { catalog } = usePlanner.getState(), by = this.byId();
+    const { catalog, design: { layout } } = usePlanner.getState(), by = this.byId();
+    if (this.paints?.layout !== layout || this.paints.catalog !== catalog) this.paints = { layout, catalog, map: paintOf(layout, catalog) };
+    const paints = this.paints.map;
     for (const [id, old] of this.shown) if (!by.has(id)) { old.box.destroy({ children: true }); this.shown.delete(id); }
     for (const part of by.values()) {
-      const def = catalog.get(part.partId);
+      const def = catalog.get(part.partId), paint = paints.get(part.id), look = paint && JSON.stringify(paint);
       let s = this.shown.get(part.id);
-      if (!s || s.def !== def || s.part.rotation !== part.rotation || s.part.partId !== part.partId) {
+      if (!s || s.paint !== look || s.def !== def || s.part.rotation !== part.rotation || s.part.partId !== part.partId) {
         s?.box.destroy({ children: true });
-        s = this.makePart(part, def);
+        s = { ...this.makePart(part, def, paint), ...(look ? { paint: look } : {}) };
         this.shown.set(part.id, s);
         this.parts.addChild(s.box);
       }
@@ -661,13 +695,15 @@ export class Scene {
     }
   }
 
-  private makePart(part: PlacedPart, def: PartDef | undefined): Shown {
+  private paints: { layout: Layout; catalog: Catalog; map: Map<string, Record<string, string>> } | null = null;
+
+  private makePart(part: PlacedPart, def: PartDef | undefined, paint?: Record<string, string>): Shown {
     const box = new Container();
     if (!def) {
       box.addChild(new Graphics().rect(0, 0, U, U).fill({ color: COLORS.error, alpha: 0.4 }).stroke({ width: 2, color: COLORS.error }));
       return { part, def, box };
     }
-    box.addChild(new Graphics(partGraphics(def, part.rotation)));
+    box.addChild(new Graphics(partGraphics(def, part.rotation, paint)));
     if (def.kind === 'pipe') return { part, def, box };
     const size = rotatedSize(def.size, part.rotation), tall = size.y > size.x * 1.4;
     const long = Math.max(size.x, size.y) * U * 0.9, short = Math.min(size.x, size.y) * U;
@@ -778,6 +814,8 @@ export class Scene {
     }
     for (const p of layout.parts) if (p.locked) outline(p.id, COLORS.locked, 3);
     for (const a of layout.areas ?? []) m.rect(a.x * U, a.y * U, a.width * U, a.height * U).fill({ color: COLORS.locked, alpha: 0.1 }).stroke({ width: 4, color: COLORS.locked });
+    // The edge of the map, when something may stick out past it.
+    if (layout.parts.some((p) => p.out)) { const b = innerBox([...by.values()], s.catalog); if (b) m.rect(b.x * U, b.y * U, b.width * U, b.height * U).stroke({ width: Math.max(6, 60 / this.camera.zoom), color: COLORS.error, alpha: 0.9 }); }
     for (const id of s.selection) outline(id, COLORS.select, this.camera.zoom >= CLOSE ? 3 : 7);
   }
 
@@ -840,6 +878,10 @@ export class Scene {
       for (const problem of test) if (problem.parts.some((id) => mine.has(id))) for (const t of problem.tiles ?? []) g.rect(t.x * U, t.y * U, U, U).fill({ color: COLORS.error, alpha: 0.6 });
     };
     const gesture = this.gesture;
+    if (s.tool === 'paint' && s.brush.scope === 'piece' && p) {
+      const at = this.pipeEnd(p), part = at && by.get(at.part);
+      if (part) { const b = partBox(part, s.catalog); g.rect(b.x * U, b.y * U, b.width * U, b.height * U).stroke({ width: 3 * px, color: s.brush.color ? parseInt(s.brush.color.slice(1), 16) : COLORS.select }); }
+    }
     if (s.tool === 'connect' && p) {
       const target = this.spotAt(p), ring = (at: Point, color: number) => g.circle(at.x * U, at.y * U, Math.max(0.27 * U, 7 * px)).stroke({ width: Math.max(0.05 * U, 2 * px), color });
       const moving = gesture?.kind === 'arrow' ? gesture : null, first = moving?.from ?? this.begun, arrow = !first && !target ? this.arrowAt(p) : null;

@@ -1,6 +1,17 @@
 # Changelog
 
-## 0.3 (29 December 2026, 9:45 PM PST)
+## 0.4 (29 December 2026, 10:56 PM PST)
+
+### Added
+
+- **Paint** colors pipes: a whole pipe, every pipe with the same product, or one piece. Color every product does it all at
+  once. Colors stay when pipes are laid again or optimized.
+- **The tutorial goes on in the planner** with the factory you built, from Generate to the build guide. Help starts that part
+  on its own.
+- **Past the map edge**, in Optimize: Cooling Towers, Exhaust Stacks and a few other large structures may hang over the edge
+  of the map, with only their pipe side inside. How far the game allows it is assumed.
+
+## 0.3 (29 December 2026, 9:43 PM PST)
 
 ### Added
 

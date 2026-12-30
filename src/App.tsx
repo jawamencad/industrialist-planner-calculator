@@ -11,6 +11,7 @@ import { Palette } from './ui/Palette';
 import { PortEditor } from './ui/PortEditor';
 import { Toolbar, ToolOptions } from './ui/Toolbar';
 import { Tray } from './ui/Tray';
+import { Tour } from './ui/Tour';
 import { Welcome } from './ui/Welcome';
 
 const HINT: Record<Tool, string> = {
@@ -19,6 +20,7 @@ const HINT: Record<Tool, string> = {
   pipe: 'Drag to draw. R bends the other way.',
   connect: 'Drag from one node to another to connect them. Do it again to disconnect them. Drag an arrow to move its nearer end. Right click an arrow to remove it.',
   wire: 'Click a power node, then another. Click a pole anywhere.',
+  paint: 'Click a pipe to color it, or drag over several. Right click stops.',
   lock: 'Drag over an area to lock it. Click a locked area to unlock it.',
 };
 
@@ -47,6 +49,7 @@ export function App() {
         <Calculator />
         {view === 'calculator' ? <BuildList /> : <><Palette /><main><CanvasView /><ToolOptions /><Tray /></main>{optimizing ? <Optimize /> : guide ? <BuildGuide /> : <Inspector />}<StatusBar /><PortEditor /></>}
         <Welcome />
+        <Tour />
       </> : <p className="loading">Loading...</p>}
       <Notice />
     </div>

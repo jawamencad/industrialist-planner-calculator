@@ -896,6 +896,8 @@ export const useTutorialStore = create<TutorialState>((set, get) => ({
       createdSaveIds: [],
       isRestoring: false,
     });
+    if (useFlowStore.getState().nodes.length > 0) useGlobalSettingsStore.setState((s) => ({ settings: { ...s.settings, gameVersion: TUTORIAL_GAME_VERSION } }));
+    if (definition.id === 'first-production-chain') window.dispatchEvent(new Event('first-tutorial-finished'));
   },
 
   canPerform: (event) => {

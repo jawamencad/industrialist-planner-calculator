@@ -15,6 +15,7 @@ else {
   const through = () => { if (!isTutorialActive()) window.parent.industrialistPlanner?.welcome(); };
   window.addEventListener('first-visit-answered', through);
   useTutorialStore.subscribe((s, old) => { if (old.activeTutorialId && !s.activeTutorialId) through(); });
+  window.addEventListener('first-tutorial-finished', () => window.parent.industrialistPlanner?.tutorialDone());
   initializeStoredTheme();
   initializeDatabase().then(
     () => createRoot(document.getElementById('root')!).render(<ErrorBoundary><ReactFlowProvider><FlowCanvas /><ConfirmDialog /></ReactFlowProvider></ErrorBoundary>),

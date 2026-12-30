@@ -4,6 +4,8 @@ import type { OptimizeReply, OptimizeRequest } from '../generate/optimize.worker
 import type { Best, Effort } from '../generate/optimize';
 import type { Even } from '../generate/rows';
 import { isBetter, scoreOf, type Goal, type Score, type Together } from '../generate/score';
+import { BORDER_PARTS, forBorder, type BorderChoice } from '../engine/border';
+import { keepPaint } from '../engine/paint';
 import { usePlanner } from './store';
 
 interface OptimizeState {
@@ -14,6 +16,9 @@ interface OptimizeState {
   effort: Effort;
   /** Whether what machines share is divided evenly, and how. */
   even: Even;
+  /** Where structures may stick out past the edge of the map, and which kinds the user switched away from the usual choice. */
+  border: 'off' | BorderChoice['sides'];
+  changed: string[];
   phase: 'idle' | 'running' | 'stopped' | 'finished';
   done: number;
   text: string;
@@ -26,7 +31,9 @@ interface OptimizeState {
 }
 
 const idle = { phase: 'idle', done: 0, text: '', base: null, before: null, best: null } as const;
-export const useOptimize = create<OptimizeState>()(() => ({ open: false, goal: 'balance', together: 'off', effort: 'normal', even: false, seed: 1, ...idle }));
+export const useOptimize = create<OptimizeState>()(() => ({ open: false, goal: 'balance', together: 'off', effort: 'normal', even: false, border: 'off', changed: [], seed: 1, ...idle }));
+/** Whether a kind of structure may stick out. */
+export const mayStick = (partId: string, changed: string[]) => !!BORDER_PARTS[partId] && BORDER_PARTS[partId]!.first !== changed.includes(partId);
 let workers: Worker[] = [];
 const end = () => { workers.forEach((w) => w.terminate()); workers = []; };
 /** Half of the processor's threads, so that the computer stays usable. Very large designs also need a lot of memory. */
@@ -34,12 +41,12 @@ const howMany = (machines: number) => Math.max(1, Math.min(machines > 250 ? 2 : 
 
 export function startOptimize(again = false) {
   end();
-  const { design, edits, catalog, notify } = usePlanner.getState(), { layout } = design, { goal, seed, together, effort, even } = useOptimize.getState();
+  const { design, edits, catalog, notify } = usePlanner.getState(), { layout } = design, { goal, seed, together, effort, even, border: sides, changed } = useOptimize.getState();
   if (!layout.parts.length) { notify('There is no layout yet. Generate one first, or place some machines.'); return; }
   const unknown = layout.parts.filter((p) => !catalog.has(p.partId)).length;
   if (unknown) { notify(`${unknown} part${unknown > 1 ? 's do' : ' does'} not exist in V${design.version}. Delete ${unknown > 1 ? 'them' : 'it'} or switch the game version first.`, true); return; }
-  const next = again ? seed + 1 : 1;
-  useOptimize.setState({ ...idle, phase: 'running', text: 'Starting', base: layout, before: scoreOf(layout, catalog, together), seed: next });
+  const next = again ? seed + 1 : 1, border: BorderChoice | null = sides === 'off' ? null : { sides, parts: Object.keys(BORDER_PARTS).filter((id) => mayStick(id, changed)) };
+  useOptimize.setState({ ...idle, phase: 'running', text: 'Starting', base: layout, before: scoreOf(forBorder(layout, catalog, border), catalog, together), seed: next });
   const fail = (error: string) => { end(); useOptimize.setState({ phase: 'stopped' }); usePlanner.getState().notify(`Optimizing stopped. ${error}`, true); };
   // Each search takes another way through the same design. The best of all counts.
   const count = howMany(layout.parts.filter((p) => catalog.get(p.partId)?.kind === 'machine').length), done = Array<number>(count).fill(0);
@@ -63,7 +70,7 @@ export function startOptimize(again = false) {
       const slowest = done.indexOf(Math.min(...done));
       useOptimize.setState({ done: done.reduce((a, b) => a + b, 0) / count, ...(i === slowest ? { text: data.text } : {}), ...(wins ? { best: now } : {}) });
     };
-    w.postMessage({ version: design.version, edits, layout, goal, seed: next, options: { together, effort, worker: i, even } } satisfies OptimizeRequest);
+    w.postMessage({ version: design.version, edits, layout, goal, seed: next, options: { together, effort, worker: i, even, border } } satisfies OptimizeRequest);
     return w;
   });
 }
@@ -76,7 +83,7 @@ export function applyOptimize() {
   if (!best || s.design.layout !== base) return;
   end();
   useOptimize.setState(idle);
-  s.change(() => best.layout, []);
+  s.change((l) => keepPaint(l, best.layout, s.catalog), []);
   s.zoomTo();
   s.notify('The new layout is in place. Undo brings the old one back.');
 }

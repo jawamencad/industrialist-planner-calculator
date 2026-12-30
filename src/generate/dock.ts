@@ -92,7 +92,7 @@ function fit(a: Cluster, b: Cluster, links: Link[], width: Map<string, 1 | 2>, c
  * decide what is allowed: touching ends always, overlaps with clipping, other ends with quantum
  * piping. Returns null when nothing can be joined.
  */
-export function dock(list: Netlist, catalog: Catalog, settings: LayoutSettings, most: number): Netlist | null {
+export function dock(list: Netlist, catalog: Catalog, settings: LayoutSettings, most: number, /** Machines that stay on their own. */ alone: ReadonlySet<string> = new Set()): Netlist | null {
   const clusters = list.clusters.map((c) => ({ ...c })), nets = list.nets.map((n) => ({ ...n, ends: [...n.ends] }));
   const owner = new Map(clusters.flatMap((c) => c.parts.map((p) => [p.id, c] as const))), gone = new Set<Cluster>();
   const width = new Map(nets.flatMap((n) => n.ends.flatMap((e) => (e.ref ? [[e.key, n.width] as const] : []))));
@@ -105,7 +105,7 @@ export function dock(list: Netlist, catalog: Catalog, settings: LayoutSettings, 
   const equal = (n: NetPlan, a: NetEnd, b: NetEnd) => n.ends.length === 2 || (n.known && Math.abs(a.amount - b.amount) <= 1e-6 * Math.max(1, a.amount));
   const join = (n: NetPlan, a: NetEnd, b: NetEnd): boolean => {
     const ca = owner.get(a.ref!.part)!, cb = owner.get(b.ref!.part)!;
-    if (ca === cb || ca.fixed || cb.fixed || ca.parts.length + cb.parts.length > most) return false;
+    if (ca === cb || ca.fixed || cb.fixed || ca.parts.length + cb.parts.length > most || [...ca.parts, ...cb.parts].some((p) => alone.has(p.partId))) return false;
     // Joined drills would stand far too close.
     if (ca.parts.some((p) => catalog.get(p.partId)!.spacing && cb.parts.some((q) => q.partId === p.partId))) return false;
     const links: { n: NetPlan; a: NetEnd; b: NetEnd }[] = [{ n, a, b }], busy = new Set([a, b]);

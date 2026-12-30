@@ -1,4 +1,4 @@
-import { Cable, ChevronDown, ChevronUp, CircleX, Hammer, Link, Link2, LockKeyhole, Maximize, MousePointer2, Redo, RotateCw, Route, Shrink, Spline, Trash2, Undo, Waypoints, Workflow, type LucideIcon } from 'lucide-react';
+import { Cable, ChevronDown, ChevronUp, CircleX, Hammer, Link, Link2, LockKeyhole, Maximize, MousePointer2, Redo, RotateCw, Route, Shrink, Spline, Trash2, Undo, Paintbrush, Waypoints, Workflow, type LucideIcon } from 'lucide-react';
 import { useState } from 'react';
 import type { LayoutSettings } from '../engine/types';
 import { cancelGenerate, generateLayout, useGenerate } from '../state/generate';
@@ -12,7 +12,7 @@ const TITLES: Partial<Record<Tool, string>> = { pipe: 'Places new pipe pieces', 
 
 interface ButtonProps { label: string; title: string; Icon: LucideIcon; on?: boolean; disabled?: boolean; end?: boolean; onClick: () => void }
 const Button = ({ label, title, Icon, on, disabled, end, onClick }: ButtonProps) => (
-  <button className={end ? 'end' : undefined} title={title} disabled={disabled} aria-pressed={on} onClick={(e) => { onClick(); e.currentTarget.blur(); }}><Icon size={16} /><span>{label}</span></button>
+  <button className={end ? 'end' : undefined} data-tour={label} title={title} disabled={disabled} aria-pressed={on} onClick={(e) => { onClick(); e.currentTarget.blur(); }}><Icon size={16} /><span>{label}</span></button>
 );
 
 /** The planner's controls, in the place and style of the calculator's. */
@@ -38,6 +38,7 @@ export function Tray() {
         <Button label="Join ends" title="Connects every pair of facing pipe ends" Icon={Link} onClick={s.connectAll} />
         <Button label="Rotate" title="Turns the selection (R)" Icon={RotateCw} disabled={!chosen} onClick={() => s.rotate()} />
         <Button label="Delete" title="Deletes the selection (Delete)" Icon={Trash2} disabled={!chosen} onClick={s.remove} />
+        <Button label="Paint" title="Colors pipes, to tell them apart (B)" Icon={Paintbrush} on={s.tool === 'paint'} onClick={() => s.setTool(s.tool === 'paint' ? 'select' : 'paint')} />
       </div>}
       <div className="tray-switches">
         <Switch label="Clipping" title="Lets machines overlap where the game allows it" options={[['off', 'Off'], ['on', 'On']]} value={settings.clipping ? 'on' : 'off'} onChange={(v) => setting({ clipping: v === 'on' })} />

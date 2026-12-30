@@ -3,7 +3,7 @@
 A fan-made calculator and factory planner for the Roblox game **Industrialist**, for V1.0 and V1.1.
 
 **[Open the site](https://jawamencad.github.io/industrialist-planner-calculator/)**. There is nothing to install.
-This is version 0.3. See [what is new](CHANGELOG.md).
+This is version 0.4. See [what is new](CHANGELOG.md).
 
 > [!WARNING]
 > V1.1 machines and recipes are **experimental**. Check them in the game before you rely on them.
@@ -23,7 +23,11 @@ This is version 0.3. See [what is new](CHANGELOG.md).
 - Turn the line into machines, pipes and poles on a grid with one click, or place everything by hand.
 - Optimize the layout for space, tidy pipes, models or cost.
 - Use clipping, dual piping, quantum piping, and valves that divide evenly.
+- Let large structures such as Cooling Towers hang over the edge of the map.
+- Color pipes by hand or by product.
 - Follow a step by step build guide.
+
+A tutorial leads through both, with the same factory.
 
 Designs are saved in your browser only. Use **Export** to keep a copy. The site counts visits with [GoatCounter](https://www.goatcounter.com), without cookies. It works best on a computer with a mouse.
 

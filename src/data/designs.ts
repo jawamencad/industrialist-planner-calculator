@@ -1,4 +1,5 @@
 import { emptyLayout, newId } from '../engine/edit';
+import { isColor } from '../engine/paint';
 import type { Area, Connection, DataStatus, Layout, Outside, PlacedPart, Point, Port, PortRef, Report, Wire } from '../engine/types';
 import { emptyLine, type CustomData, type Flow, type Line, type LineSettings, type Step } from '../line/model';
 import type { GameVersion } from './catalog';
@@ -47,15 +48,23 @@ const one = <T extends string>(v: unknown, of: readonly T[], what: string): T =>
 
 const ref = (v: unknown): PortRef => { const o = obj(v, 'a connection has no end'); return { part: str(o.part, 'a connection end'), port: str(o.port, 'a connection end') }; };
 
+/** Colors are only for looks, so a wrong one is left out instead of refusing the file. */
+function parseColors(v: unknown, plain: boolean): Record<string, string> | undefined {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const list = Object.entries(v).filter((e): e is [string, string] => e[0].length <= 200 && (isColor(e[1]) || (plain && e[1] === '')));
+  return list.length ? Object.fromEntries(list) : undefined;
+}
+
 export function parseLayout(value: unknown): Layout {
   const o = obj(value, 'it has no layout');
   const parts = arr(o.parts, 'the parts list').map((v): PlacedPart => {
     const p = obj(v, 'a part');
     const rotation = int(p.rotation, 'a part rotation');
     if (rotation < 0 || rotation > 3) fail('a part rotation');
+    const paint = parseColors(p.paint, true);
     return { id: str(p.id, 'a part id'), partId: str(p.partId, 'a part type'), x: int(p.x, 'a part position'), y: int(p.y, 'a part position'), rotation: rotation as PlacedPart['rotation'],
       ...(p.step === undefined ? {} : { step: str(p.step, 'the step of a machine') }), ...(p.unused === undefined ? {} : { unused: arr(p.unused, 'the unused ends of a machine').map((x) => str(x, 'the unused ends of a machine')) }),
-      ...(p.locked ? { locked: true as const } : {}),
+      ...(p.locked ? { locked: true as const } : {}), ...(paint ? { paint } : {}), ...(p.out === undefined ? {} : { out: one(p.out, ['x', 'y', 'xy'] as const, 'how a machine sticks out') }),
     };
   });
   const connections = arr(o.connections, 'the connection list').map((v): Connection => {
@@ -88,9 +97,9 @@ export function parseLayout(value: unknown): Layout {
   if (new Set(ids).size !== ids.length) fail('two things share an id');
   const known = new Set(parts.map((p) => p.id));
   if ([...connections, ...wires].some((l) => !known.has(l.from.part) || !known.has(l.to.part))) fail('a connection leads to a missing part');
-  const s = obj(o.settings, 'the settings');
+  const s = obj(o.settings, 'the settings'), colors = parseColors(o.colors, false);
   if (typeof s.clipping !== 'boolean') fail('the settings');
-  return { parts, connections, wires, ...(outside ? { outside } : {}), ...(report ? { report } : {}), ...(areas?.length ? { areas } : {}), settings: { quantum: one(s.quantum, ['off', 'simple', 'extreme'], 'the settings'), clipping: s.clipping as boolean } };
+  return { parts, connections, wires, ...(outside ? { outside } : {}), ...(report ? { report } : {}), ...(areas?.length ? { areas } : {}), ...(colors ? { colors } : {}), settings: { quantum: one(s.quantum, ['off', 'simple', 'extreme'], 'the settings'), clipping: s.clipping as boolean } };
 }
 
 /** Lines are missing from designs made before the calculator view. */

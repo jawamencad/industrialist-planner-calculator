@@ -2,7 +2,7 @@ import { valveText } from '../engine/guide';
 import { ArrowLeftRight, ListChecks, Sigma, TriangleAlert } from 'lucide-react';
 import { useMemo } from 'react';
 import type { ConnectionKind, Problem } from '../engine/checker';
-import { boundsOf, newId, swapOutputs, swappable } from '../engine/edit';
+import { newId, swapOutputs, swappable } from '../engine/edit';
 import { RULES } from '../engine/rules';
 import type { Connection, PartDef, PortRef, Wire } from '../engine/types';
 import { halves, useJunctions as swapHalves } from '../generate/halves';
@@ -11,6 +11,8 @@ import { connectSelf, selfPipes } from '../generate/self';
 import { usePlanner } from '../state/store';
 import { money, plural, power, rate, Status } from './labels';
 import { LayersPanel } from './LayersPanel';
+import { BORDER_PARTS, innerBox, setOut } from '../engine/border';
+import { keepPaint } from '../engine/paint';
 import { Panel } from './Panel';
 
 const KIND: Record<ConnectionKind, string> = { normal: 'Normal', simple: 'Quantum, simple', extreme: 'Quantum, extreme: needs the free camera (Shift+P)' };
@@ -55,7 +57,7 @@ function PipeActions({ id }: { id: string }) {
   const edit = (lane: string, way: 'again' | 'remove') => {
     const { change, notify } = usePlanner.getState(), { layout: next, report, loose } = editPipe(layout, catalog, lane, way, newId);
     if (report.length) notify(`Nothing was changed. ${report[0]!.message}`, true);
-    else { change(() => next, []); if (loose) notify(`The pipe was laid again. ${plural(loose, 'loose piece')} in the way ${loose === 1 ? 'was' : 'were'} removed.`); }
+    else { change((l) => keepPaint(l, next, catalog), []); if (loose) notify(`The pipe was laid again. ${plural(loose, 'loose piece')} in the way ${loose === 1 ? 'was' : 'were'} removed.`); }
   };
   return <>{runs.map((r) => (
     <div className="loops" key={r.lane}>
@@ -84,6 +86,7 @@ function PartInfo({ id }: { id: string }) {
       <p className="muted">Position {part.x}, {part.y}. Turned {part.rotation * 90}°.{part.locked && ' Locked.'}{def.pole && ` Range ${def.pole.range ?? 'unknown'} tiles, ${def.pole.nodeCapacity.toLocaleString('en-US')} MF/s per node.`}</p>
       {def.kind === 'machine' && <p className="muted">{def.solidCore ? 'The darker area can be clipped into the darker area of another machine.' : 'No clipping data, so it counts as fully solid.'}</p>}
       {def.spacing !== undefined && <p>{def.spacing === null ? `The game keeps ${def.name}s apart. How far is not known yet.` : `Other ${def.name}s have to stay ${def.spacing} tiles away, from middle to middle.`}</p>}
+      {BORDER_PARTS[part.partId] && <label title={BORDER_PARTS[part.partId]!.why}><input type="checkbox" checked={!!part.out} onChange={(e) => { const on = e.target.checked; s.change((l) => setOut(l, new Set([id]), on)); }} />May stick out past the map edge</label>}
       {setting !== null && <p>{`Set its bypass to ${setting}. The rest goes to its output.`}</p>}
       {def.note && <p>{def.note}</p>}
       {def.reach && <p>{`Reaches ${def.reach} tiles from its middle, as the circle shows. A part counts when its edge is inside.`}</p>}
@@ -221,18 +224,18 @@ function Generated() {
 
 export function Totals() {
   const parts = usePlanner((s) => s.design.layout.parts), catalog = usePlanner((s) => s.catalog), models = usePlanner((s) => s.analysis?.models ?? 0);
-  const { cost, box, kinds } = useMemo(() => {
+  const { cost, box, out, kinds } = useMemo(() => {
     const kinds = { machine: 0, pipe: 0, pole: 0, battery: 0 };
     let cost = 0;
     for (const p of parts) { const d = catalog.get(p.partId); if (d) { kinds[d.kind]++; if (Number.isFinite(d.cost)) cost += d.cost; } }
-    return { cost, box: boundsOf(parts, catalog), kinds };
+    return { cost, box: innerBox(parts, catalog), out: parts.filter((p) => p.out).length, kinds };
   }, [parts, catalog]);
   if (!box) return null;
   return (
     <Panel title="Totals" Icon={Sigma}>
       <dl>
         <dt>Machines</dt><dd>{kinds.machine}</dd><dt>Pipes</dt><dd>{kinds.pipe}</dd><dt>Poles</dt><dd>{kinds.pole}</dd>
-        <dt>Area</dt><dd>{box.width} x {box.height} = {(box.width * box.height).toLocaleString('en-US')} tiles</dd>
+        <dt>Area</dt><dd>{box.width} x {box.height} = {(box.width * box.height).toLocaleString('en-US')} tiles</dd>{out > 0 && <><dt>Past the edge</dt><dd>{plural(out, 'structure')}</dd></>}
         <dt>Cost</dt><dd>{money(cost)}</dd><dt>Models</dt><dd className={models > RULES.modelLimit.value ? 'over' : undefined}>{models.toLocaleString('en-US')} of {RULES.modelLimit.value.toLocaleString('en-US')}</dd>
       </dl>
       {models > RULES.modelLimit.value && <p className="over">This is more than one world can hold.</p>}

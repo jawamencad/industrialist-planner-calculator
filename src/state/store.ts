@@ -4,13 +4,14 @@ import { exportDesign, importDesign, isCalculatorSave, newDesign, type Design, t
 import type { Block } from './db';
 import type { Analysis } from '../engine/checker';
 import { addClip, boundsOf, connectTouching, copyParts, moveParts, newId, removeItems, renewClip, rotateGroup, rotateParts, untangle, type Box, type Clip, type PipeStyle } from '../engine/edit';
-import type { Area, Layout } from '../engine/types';
+import { clearPaint, colorProducts, keepPaint, paintPipe, SWATCHES, type PaintScope } from '../engine/paint';
+import type { Area, Layout, PortRef } from '../engine/types';
 import { realign } from '../generate/realign';
 import { repair } from '../generate/repair';
 import type { CheckReply, CheckRequest } from './checker.worker';
 import * as db from './db';
 
-export type Tool = 'select' | 'place' | 'pipe' | 'connect' | 'wire' | 'lock';
+export type Tool = 'select' | 'place' | 'pipe' | 'connect' | 'wire' | 'lock' | 'paint';
 /** One product at a machine end or in a pipe. */
 export interface TipRow { way: 'input' | 'output' | 'flow'; text: string; amount: string; note?: string }
 export interface Tip { title: string; text?: string; rows: TipRow[]; x: number; y: number; /** Shown in a corner, so that it covers nothing in a close view. */ docked?: boolean }
@@ -35,6 +36,8 @@ interface State {
   pipeStyle: PipeStyle;
   acrossFirst: boolean;
   wireNode: number;
+  /** What the paint tool puts on a pipe. No color takes the paint off. */
+  brush: { color: string | null; scope: PaintScope };
   autoConnect: boolean;
   /** Lays pipes and wires again when a move breaks them. */
   reroute: boolean;
@@ -82,6 +85,10 @@ interface State {
   pickBlock(id: string): void;
   deleteBlock(id: string): Promise<void>;
   connectAll(): void;
+  /** Colors a pipe. A stroke that goes on is one undo step with what it began with. */
+  paint(at: PortRef, goesOn?: boolean): void;
+  colorProducts(): void;
+  clearPaint(): void;
   setVersion(version: GameVersion): Promise<void>;
   rename(name: string): void;
   openDesign(design: Design): Promise<void>;
@@ -119,7 +126,7 @@ function aligned(design: Design, catalog: Catalog, edits: PartEdits): { design: 
 
 export const usePlanner = create<State>()((set, get) => ({
   view: 'calculator', ready: false, data: null, baseCatalog: new Map(), catalog: new Map(), edits: {}, design: newDesign(), past: [], future: [],
-  selection: new Set(), tool: 'select', placing: null, clipboard: null, blocks: [], pipeStyle: 'fluid_3', acrossFirst: true, wireNode: 0,
+  selection: new Set(), tool: 'select', placing: null, clipboard: null, blocks: [], pipeStyle: 'fluid_3', acrossFirst: true, wireNode: 0, brush: { color: SWATCHES[0]!, scope: 'pipe' },
   autoConnect: true, reroute: true, guide: false, building: null, guideAt: null, analysis: null, analysed: null, saving: 'saved', notice: null, hover: '', tip: null, focus: null, editing: null,
 
   async start() {
@@ -231,6 +238,18 @@ export const usePlanner = create<State>()((set, get) => ({
     get().notify(`${added} connection${added === 1 ? '' : 's'} made.${waiting ? ` ${waiting} touching ${waiting === 1 ? 'pair does' : 'pairs do'} not lead from a machine output yet.` : ''}`);
   },
 
+  paint(at, goesOn = false) {
+    const { brush, past } = get();
+    recolour((l) => paintPipe(l, get().catalog, at, brush.scope, brush.color));
+    if (goesOn && get().past.length > past.length) set({ past });
+  },
+  colorProducts() {
+    const { layout, added } = colorProducts(get().design.layout);
+    recolour(() => layout);
+    if (!added) get().notify(get().design.layout.colors ? 'Every product has a color already.' : 'No pipe carries a known product yet.');
+  },
+  clearPaint: () => recolour(clearPaint),
+
   async setVersion(version) {
     if (version === get().design.version) return;
     try {
@@ -302,6 +321,14 @@ export const usePlanner = create<State>()((set, get) => ({
   },
 }));
 
+/** Colors change nothing that is built, so the step of the build guide stays. */
+function recolour(edit: (layout: Layout) => Layout) {
+  const { guideAt, design, change } = usePlanner.getState();
+  change(edit);
+  const { layout } = usePlanner.getState().design;
+  if (guideAt?.layout === design.layout && layout !== design.layout) usePlanner.setState({ guideAt: { ...guideAt, layout } });
+}
+
 /** A move or turn of the selection, and the repair of what it breaks, as one undo step. */
 function mend(edit: (layout: Layout) => Layout) {
   const { selection, catalog, reroute, change, notify } = usePlanner.getState();
@@ -311,7 +338,7 @@ function mend(edit: (layout: Layout) => Layout) {
     try {
       const { layout, report } = repair(l, next, selection, catalog, newId);
       if (report.length) notify(`${report[0]!.message}${report.length > 1 ? ` And ${report.length - 1} more.` : ''} Move it a little further, or undo.`, true);
-      return layout;
+      return keepPaint(l, layout, catalog);
     } catch (e) { notify(`The pipes could not be laid again, so they stayed as they were. ${message(e)}`, true); return next; }
   });
 }

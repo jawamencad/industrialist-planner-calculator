@@ -894,8 +894,8 @@ export const FIRST_PRODUCTION_CHAIN_STEPS: TutorialStep[] = [
   },
   {
     id: 'finished',
-    title: 'Tutorial Complete',
-    description: 'Your first production chain is saved and ready to explore.',
+    title: 'The Calculator Part Is Done',
+    description: 'Your first production chain is saved. The tutorial now goes on in the planner, with this same factory.',
     highlight: { kind: 'save', id: 'create' },
     action: { type: 'continue' },
     disableActiveInteraction: true,

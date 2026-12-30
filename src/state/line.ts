@@ -49,6 +49,7 @@ if (typeof window !== 'undefined') {
     },
     failed: (text) => notify(text, true),
     welcome,
+    tutorialDone() { current()?.flush(); void import('./tour').then((t) => t.startTour()); },
   };
 }
 

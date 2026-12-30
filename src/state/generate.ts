@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { GenerateReply, GenerateRequest } from '../generate/generate.worker';
+import { keepPaint } from '../engine/paint';
 import { collect, usePlanner } from './store';
 
 export const useGenerate = create<{ busy: boolean }>()(() => ({ busy: false }));
@@ -29,7 +30,7 @@ export function generateLayout() {
     const s = usePlanner.getState();
     if (s.design.id !== design.id || s.design.version !== design.version) return;
     const had = s.design.layout.parts.length > 0, n = data.layout.report?.length ?? 0;
-    s.change(() => data.layout, []);
+    s.change((l) => keepPaint(l, data.layout, s.catalog), []);
     s.zoomTo();
     s.notify(`Layout generated.${n ? ` ${n} thing${n > 1 ? 's' : ''} to look at, listed on the right.` : ''}${had ? ' Undo brings the old one back.' : ''}`);
   };

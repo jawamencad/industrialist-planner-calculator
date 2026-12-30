@@ -1,6 +1,7 @@
 import type { Effort } from '../generate/optimize';
 import type { Goal, Together } from '../generate/score';
-import { applyOptimize, startOptimize, stopOptimize, useOptimize } from '../state/optimize';
+import { BORDER_PARTS } from '../engine/border';
+import { applyOptimize, mayStick, startOptimize, stopOptimize, useOptimize } from '../state/optimize';
 import { usePlanner } from '../state/store';
 import { money } from './labels';
 
@@ -14,10 +15,11 @@ const GOALS: [Goal, string][] = [['balance', 'Compact with tidy pipes'], ['area'
 const less = (a: number, b: number) => { const p = a ? Math.round((1 - b / a) * 100) : 0; return p > 0 ? `-${p}%` : p < 0 ? `+${-p}%` : 'same'; };
 
 export function Optimize() {
-  const { goal, together, effort, even, phase, done, text, before, best } = useOptimize(), running = phase === 'running', now = best?.score ?? before;
+  const { goal, together, effort, even, border, changed, phase, done, text, before, best } = useOptimize(), running = phase === 'running', now = best?.score ?? before;
   const locked = usePlanner((s) => s.design.layout.parts.some((p) => p.locked) || !!s.design.layout.areas?.length);
   const parts = usePlanner((s) => s.design.layout.parts), valves = (l: readonly { partId: string }[]) => l.filter((p) => /_valve_control$/.test(p.partId)).length, old = valves(parts), fresh = valves(best?.layout.parts ?? parts);
   const { clipping, quantum } = usePlanner((s) => s.design.layout.settings);
+  const catalog = usePlanner((s) => s.catalog), large = [...new Set(parts.map((p) => p.partId))].filter((id) => BORDER_PARTS[id]);
   const rows = before && now ? [
     ['Area', `${before.area.toLocaleString('en-US')}`, `${now.area.toLocaleString('en-US')}`, less(before.area, now.area)],
     ['Size', `${before.width} x ${before.height}`, `${now.width} x ${now.height}`, ''],
@@ -48,6 +50,17 @@ export function Optimize() {
             {EFFORT.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select>
         </label>
+        <label>Past the map edge
+          <select value={border} disabled={running} onChange={(e) => { useOptimize.setState({ border: e.target.value as typeof border }); e.currentTarget.blur(); }}>
+            <option value="off">Nothing</option><option value="side">Over one side</option><option value="corner">Over a corner, two sides</option>
+          </select>
+        </label>
+        {border !== 'off' && (large.length ? <>
+          <div className="sticks">{large.map((id) => (
+            <label key={id} title={BORDER_PARTS[id]!.why}><input type="checkbox" checked={mayStick(id, changed)} disabled={running} onChange={() => useOptimize.setState({ changed: changed.includes(id) ? changed.filter((x) => x !== id) : [...changed, id] })} />{catalog.get(id)?.name}</label>
+          ))}</div>
+          <p className="muted">These may hang over the {border === 'corner' ? 'right side and the bottom' : 'right side'}, with their pipes inside. The part outside does not count as area. Turn the whole layout to use another side of the map. How far the game lets them out is assumed, so try one there first.</p>
+        </> : <p className="muted">Nothing in this layout can hang over the edge. Cooling Towers, Exhaust Stacks, Underground Waste Facilities and Coal Power Plants can.</p>)}
         <label>Even split
           <select value={even || 'off'} disabled={running} onChange={(e) => { const v = e.target.value; useOptimize.setState({ even: v === 'junctions' || v === 'valves' ? v : false }); e.currentTarget.blur(); }}>
             <option value="off">Off</option><option value="junctions">Junctions first</option><option value="valves">Valves, junctions for halves</option>
@@ -55,8 +68,8 @@ export function Optimize() {
         </label>
         <p className="muted">{even === 'junctions' ? 'Pipes split into equal parts with junctions and 4-way pipes where the number of machines can be divided by 2 and 3. Where it cannot, each machine gets a valve, except where that would only split in half.' : even ? 'Each machine on a shared pipe gets a valve ($5,000) that sends it exactly what it needs. The last one takes the rest. Where a valve would only split in half, a junction takes its place.' : 'Machines hang on shared pipes one after the other, and nothing divides evenly.'}{even && ' The build guide gives the setting of each valve. A valve for items sends at most 60/s straight on and 120/s to its side. Fluids get 120/s both ways.'}</p>
         <div className="row">
-          {running ? <button onClick={stopOptimize}>Stop</button> : <button className={best ? undefined : 'primary'} onClick={() => startOptimize(phase !== 'idle')} title={phase === 'idle' ? undefined : 'Tries other arrangements, from the layout on the grid'}>{phase === 'idle' ? 'Start' : 'Try again'}</button>}
-          {best && <button className="primary" onClick={applyOptimize}>{running ? 'Stop and apply' : 'Apply'}</button>}
+          {running ? <button onClick={stopOptimize}>Stop</button> : <button data-tour="optimize-start" className={best ? undefined : 'primary'} onClick={() => startOptimize(phase !== 'idle')} title={phase === 'idle' ? undefined : 'Tries other arrangements, from the layout on the grid'}>{phase === 'idle' ? 'Start' : 'Try again'}</button>}
+          {best && <button data-tour="optimize-apply" className="primary" onClick={applyOptimize}>{running ? 'Stop and apply' : 'Apply'}</button>}
         </div>
         {phase !== 'idle' && <>
           <progress value={done} max={1} aria-label="Progress" />

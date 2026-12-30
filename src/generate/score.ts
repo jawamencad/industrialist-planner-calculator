@@ -1,4 +1,5 @@
-import { boundsOf, partBox } from '../engine/edit';
+import { innerBox } from '../engine/border';
+import { partBox } from '../engine/edit';
 import { RULES } from '../engine/rules';
 import type { Layout, PartDef, PlacedPart } from '../engine/types';
 
@@ -50,9 +51,9 @@ function strayOf(parts: PlacedPart[], catalog: ReadonlyMap<string, PartDef>, tog
   return stray;
 }
 
-/** What a layout takes. Area is the smallest rectangle around it. */
+/** What a layout takes. Area is the smallest rectangle around it, without what sticks out past the border. */
 export function scoreOf(layout: Pick<Layout, 'parts' | 'connections' | 'wires'>, catalog: ReadonlyMap<string, PartDef>, together: Together = 'off'): Score {
-  const box = boundsOf(layout.parts, catalog);
+  const box = innerBox(layout.parts, catalog);
   let cost = 0, pipes = 0, knots = 0;
   for (const p of layout.parts) {
     const def = catalog.get(p.partId), c = def?.cost ?? 0;

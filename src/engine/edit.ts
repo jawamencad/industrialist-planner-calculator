@@ -40,7 +40,7 @@ export function rotateGroup(parts: PlacedPart[], catalog: Catalog, clockwise = t
     const b = partBox(part, catalog);
     const rx = b.x - all.x, ry = b.y - all.y;
     return {
-      ...part,
+      ...part, ...(part.out === 'x' ? { out: 'y' as const } : part.out === 'y' ? { out: 'x' as const } : {}),
       x: left + (clockwise ? all.height - ry - b.height : ry),
       y: top + (clockwise ? rx : all.width - rx - b.width),
       rotation: ((part.rotation + (clockwise ? 1 : 3)) % 4) as Rotation,

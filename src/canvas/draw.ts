@@ -1,6 +1,7 @@
 import { Color, GraphicsContext, type Graphics } from 'pixi.js';
 import { endPoint } from '../engine/edit';
 import { partShape, rotatedSize } from '../engine/geometry';
+import { laneKey } from '../engine/paint';
 import type { PartDef, Point, Rotation, Side } from '../engine/types';
 
 /** Drawing units per tile. */
@@ -25,6 +26,7 @@ export function takeTheme(read: (name: string) => string) {
   }
   COLORS.grid = mix(COLORS.background, COLORS.grid, 0.55);
   cache = new WeakMap();
+  painted = new WeakMap();
 }
 export const POWER_COLORS: Record<string, number> = { MV: 0x4dd0e1, HV: 0xff7043, Logic: 0x81c784, Data: 0x9fa8da };
 export const NODE_COLORS: Record<string, number> = { red: 0xef5350, blue: 0x5c8dff, green: 0x66bb6a, yellow: 0xffd54f };
@@ -50,8 +52,16 @@ function strips(tiles: Point[]) {
 }
 
 let cache = new WeakMap<PartDef, (GraphicsContext | undefined)[]>();
-/** The drawing of a part, shared by every copy of it. */
-export function partGraphics(def: PartDef, rotation: Rotation): GraphicsContext {
+let painted = new WeakMap<PartDef, Map<string, GraphicsContext>>();
+/** The drawing of a part, shared by every copy of it. `paint` gives the colors of the lanes of a pipe. */
+export function partGraphics(def: PartDef, rotation: Rotation, paint?: Readonly<Record<string, string>>): GraphicsContext {
+  if (paint && def.kind === 'pipe') {
+    let all = painted.get(def);
+    if (!all) painted.set(def, (all = new Map()));
+    const key = `${rotation}${JSON.stringify(paint)}`, old = all.get(key), made = old ?? drawPipe(def, rotation, paint);
+    if (!old) all.set(key, made);
+    return made;
+  }
   let list = cache.get(def);
   if (!list) cache.set(def, (list = []));
   return (list[rotation] ??= def.kind === 'pipe' ? drawPipe(def, rotation) : drawMachine(def, rotation));
@@ -152,13 +162,13 @@ export function drawNodes(g: GraphicsContext | Graphics, def: PartDef, rotation:
 }
 
 /** Shaped like in the game: square for items and round for fluids. */
-function drawPipe(def: PartDef, rotation: Rotation) {
+function drawPipe(def: PartDef, rotation: Rotation, paint?: Readonly<Record<string, string>>) {
   const g = new GraphicsContext(), shape = partShape(def, rotation), size = rotatedSize(def.size, rotation);
   const lanes = lanesOf(def);
   for (const lane of lanes) {
     const { middle, points } = laneLines(def, rotation, lane), ends = shape.ends.filter((e) => lane === null || (e.port.lane ?? '') === lane);
     if (!ends.length) continue;
-    const { product_type: type, width: tiles } = ends[0]!.port, metal = (def.tier === 1 ? RUST : METAL)[type], width = tiles >= 2 ? 50 : 24;
+    const { product_type: type, width: tiles } = ends[0]!.port, color = paint?.[laneKey(lane)], metal = color ? parseInt(color.slice(1), 16) : (def.tier === 1 ? RUST : METAL)[type], width = tiles >= 2 ? 50 : 24;
     const turns = new Set(ends.map((e) => e.side === 'top' || e.side === 'bottom')).size > 1 || ends.length !== 2;
     const centre = def.joinedLanes ? { x: size.x / 2, y: size.y / 2 } : middle;
     // Everything of one colour is one shape, as there can be tens of thousands of pieces.

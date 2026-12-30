@@ -1,3 +1,4 @@
+import { forBorder, innerBox, insideOf, outFor, trimOut, type BorderChoice } from '../engine/border';
 import { analyse } from '../engine/checker';
 import { boundsOf, swapOutputs, swappable } from '../engine/edit';
 import { distance, middleOf, placedEnds } from '../engine/geometry';
@@ -76,6 +77,10 @@ class Problem {
   readonly groupsAt: number[][];
   /** Drills that have to stay apart, for each cluster and turn, seen from its corner. */
   readonly drills: { kind: string; far: number; x: number; y: number }[][][];
+  /** How many tiles of each cluster may stick out past the right side and the bottom, for each turn. */
+  readonly out: { x: number; y: number }[][];
+  /** The clusters that can. */
+  readonly hangs: number[];
   /** The clusters that have such drills. */
   readonly spaced: number[];
   /** Ids of what stays, which new parts must not get. */
@@ -83,7 +88,7 @@ class Problem {
 
   private readonly relays: ReadonlySet<string>;
 
-  constructor(readonly layout: Layout, readonly list: Netlist, readonly catalog: Catalog, readonly goal: Goal, readonly toggles: LayoutSettings, readonly together: Together, readonly loose = false, /** How much power may come from outside, in MF/s. */ private readonly supply: { drawn: number } = { drawn: Infinity }) {
+  constructor(readonly layout: Layout, readonly list: Netlist, readonly catalog: Catalog, readonly goal: Goal, readonly toggles: LayoutSettings, readonly together: Together, readonly loose = false, /** How much power may come from outside, in MF/s. */ private readonly supply: { drawn: number } = { drawn: Infinity }, border: BorderChoice | null = null) {
     this.clipping = toggles.clipping;
     this.relays = relaysOf(layout, catalog);
     this.rows = list.clusters.some((c) => c.rows);
@@ -101,6 +106,14 @@ class Problem {
       return [...plain, ...swaps.flatMap((s) => shapesOf(c, used, catalog, s))];
     });
     this.fixed = list.clusters.map((c) => c.fixed);
+    this.out = this.shapes.map((four, i) => four.map((s) => {
+      const one = s.parts[0]!, out = s.parts.length === 1 && !this.fixed[i] ? outFor(one.partId, one.rotation, catalog, border) : undefined;
+      if (!this.fixed[i]) s.parts = s.parts.map(({ out: _, ...p }) => (out ? { ...p, out } : p));
+      if (!out) return { x: 0, y: 0 };
+      const { x, y } = insideOf(catalog.get(one.partId)!, one.rotation);
+      return { x: out.includes('x') ? s.w - x.to : 0, y: out.includes('y') ? s.h - y.to : 0 };
+    }));
+    this.hangs = this.out.flatMap((four, i) => (four.some((o) => o.x || o.y) ? [i] : []));
     this.alts = loose ? this.others() : null;
     const groups = new Map<string, Set<number>>();
     list.clusters.forEach((c, i) => { for (const p of c.parts) { const k = groupOf(p, catalog, together); if (k !== null) { const g = groups.get(k); if (g) g.add(i); else groups.set(k, new Set([i])); } } });
@@ -186,7 +199,7 @@ class Problem {
   private lay(placing: Placing, margin: number, patience: number, anyEnd: boolean, tidy: number): Tried | null {
     const { list, catalog, goal } = this, { quantum } = this.toggles, cheap = goal === 'cost', neat = goal === 'tidy' || goal === 'balance';
     const machines = placing.flatMap((s, i) => this.shapes[i]![s.turn]!.parts.map((p) => ({ ...p, x: p.x + s.x, y: p.y + s.y })));
-    const poles = machines.filter((p) => catalog.get(p.partId)!.pole || this.relays.has(p.id)), still = [...list.kept.parts, ...list.poles], box = boundsOf([...machines, ...still], catalog);
+    const poles = machines.filter((p) => catalog.get(p.partId)!.pole || this.relays.has(p.id)), still = [...list.kept.parts, ...list.poles], box = innerBox([...machines, ...still], catalog);
     if (!box) return null;
     const ox = box.x - margin, oy = box.y - margin, router = new Router(box.width + 2 * margin, box.height + 2 * margin);
     if (cheap) router.crossing = 40;
@@ -299,7 +312,7 @@ class Problem {
     // The bypass of an item valve carries twice as much, so it gets the rest where that is too much for the output.
     const eased = full.settings.quantum === 'off' ? full : swapOutputs(full, new Set(swappable(full, catalog).filter(isEven)));
     // A valve that only halves does nothing that a junction does not do.
-    const { layout } = useJunctions(eased, catalog, id, (p) => isEven(p.id));
+    const { layout: made } = useJunctions(eased, catalog, id, (p) => isEven(p.id)), layout = { ...made, parts: trimOut(made.parts, catalog) };
     return { layout, score: scoreOf(layout, catalog, this.together), placing, margin, p: this };
   }
 }
@@ -405,9 +418,13 @@ function arrange(p: Problem, from: Placing, room: number, wire: number, heat: nu
   const spread = p.groups.map((_, k) => gaps(k));
   let apart = spread.reduce((t, v) => t + v, 0);
   let left = 0, top = 0, right = 0, bottom = 0;
-  const measure = () => { left = top = Infinity; right = bottom = -Infinity; for (let i = 0; i < n; i++) { if (x0[i]! < left) left = x0[i]!; if (y0[i]! < top) top = y0[i]!; if (x1[i]! > right) right = x1[i]!; if (y1[i]! > bottom) bottom = y1[i]!; } };
+  const measure = () => { left = top = Infinity; right = bottom = -Infinity; for (let i = 0; i < n; i++) { if (x0[i]! < left) left = x0[i]!; if (y0[i]! < top) top = y0[i]!; const r = rim(i), b = foot(i); if (r > right) right = r; if (b > bottom) bottom = b; } };
+  /** Where a machine ends inside the border. What sticks out does not count. */
+  const rim = (i: number) => { const o = p.out[i]![at[i]!.turn]!.x; return o ? x1[i]! - o : x1[i]!; }, foot = (i: number) => { const o = p.out[i]![at[i]!.turn]!.y; return o ? y1[i]! - o : y1[i]!; };
   measure();
-  let now = (right - left) * (bottom - top), wires = lengths.reduce((s, l) => s + l, 0), clash = at.reduce((s, _, i) => s + overlap(i), 0) / 2;
+  /** With a machine over one side, a long strip as high as that machine looks small, but nobody has room for it and the search gets stuck there. */
+  const ground = () => { const w = right - left, h = bottom - top; return p.hangs.length ? w * h * (1 + 0.25 * Math.max(0, Math.max(w / h, h / w) - 1.5)) : w * h; };
+  let now = ground(), wires = lengths.reduce((s, l) => s + l, 0), clash = at.reduce((s, _, i) => s + overlap(i), 0) / 2;
   const cost = () => now + wire * wires + 6 * clash + 1.5 * apart;
   let value = cost(), best = value, bestAt = at.map((s) => ({ ...s })), clean = clash === 0;
   const partners = p.netsOf.map((list, i) => [...new Set(list.flatMap((k) => p.netEnds[k]!.map((e) => e.c)))].filter((c) => c !== i));
@@ -416,10 +433,12 @@ function arrange(p: Problem, from: Placing, room: number, wire: number, heat: nu
   for (let step = 0; step < total; step++) {
     // Measured by the share of one machine, or the search shuffles large designs until nothing is left of their order.
     const T = heat * value * Math.min(0.02, (n > 250 ? 0.3 : 1) / n) * (1 - step / total) ** 2 + 1e-9;
-    const i = pick(free), old = at[i]!, kind = rnd();
+    const edge = p.hangs.length && rnd() < 0.05 ? overEdge(p, at, { left, top, right, bottom }, rnd) : null;
+    const i = edge ? edge.i : pick(free), old = at[i]!, kind = rnd();
     const moves: [number, Spot][] = [];
     const meet = p.clipping && kind > 0.88 ? meeting(p, at, i, rnd) : null;
-    if (meet) moves.push([i, meet]);
+    if (edge) moves.push([i, edge.spot]);
+    else if (meet) moves.push([i, meet]);
     else if (kind < 0.3) { const d = 1 + Math.floor(rnd() * 3), way = Math.floor(rnd() * 4); moves.push([i, { ...old, x: old.x + [0, d, 0, -d][way]!, y: old.y + [-d, 0, d, 0][way]! }]); }
     else if (kind < 0.42) moves.push([i, { ...old, turn: Math.floor(rnd() * p.shapes[i]!.length) }]);
     else if (kind < 0.55) { const j = pick(free); if (j === i) continue; const o = at[j]!; moves.push([i, { ...old, x: o.x, y: o.y }], [j, { ...o, x: old.x, y: old.y }]); }
@@ -444,15 +463,15 @@ function arrange(p: Problem, from: Placing, room: number, wire: number, heat: nu
     const was = sumClash();
     const oldArea = now, oldWires = wires, oldClash = clash, border = [left, top, right, bottom] as const;
     // The outer border only has to be measured again when something on it moves inwards.
-    const onBorder = moves.some(([k]) => x0[k] === left || y0[k] === top || x1[k] === right || y1[k] === bottom);
+    const onBorder = moves.some(([k]) => x0[k] === left || y0[k] === top || rim(k) === right || foot(k) === bottom);
     for (const [k, s] of moves) set(k, s);
-    if (onBorder) measure(); else for (const [k] of moves) { left = Math.min(left, x0[k]!); top = Math.min(top, y0[k]!); right = Math.max(right, x1[k]!); bottom = Math.max(bottom, y1[k]!); }
+    if (onBorder) measure(); else for (const [k] of moves) { left = Math.min(left, x0[k]!); top = Math.min(top, y0[k]!); right = Math.max(right, rim(k)); bottom = Math.max(bottom, foot(k)); }
     clash += sumClash() - was;
     const touched = other < 0 ? p.netsOf[i]! : [...new Set([...p.netsOf[i]!, ...p.netsOf[other]!])], oldLengths = touched.map((k) => lengths[k]!);
     for (const k of touched) { const l = measured(k); wires += l - lengths[k]!; lengths[k] = l; }
     const oldApart = apart, both = p.groups.length ? [...new Set(moves.flatMap(([k]) => p.groupsAt[k]!))] : [], oldGaps = both.map((k) => spread[k]!);
     for (const k of both) { const v = gaps(k); apart += v - spread[k]!; spread[k] = v; }
-    now = (right - left) * (bottom - top);
+    now = ground();
     const next = cost();
     if (next <= value || rnd() < Math.exp((value - next) / T)) {
       value = next;
@@ -466,6 +485,15 @@ function arrange(p: Problem, from: Placing, room: number, wire: number, heat: nu
     }
   }
   return bestAt;
+}
+
+/** A place at the border for a machine that may stick out. */
+function overEdge(p: Problem, at: Placing, box: { left: number; top: number; right: number; bottom: number }, rnd: () => number): { i: number; spot: Spot } {
+  const i = p.hangs[Math.floor(rnd() * p.hangs.length)]!, turns = p.out[i]!.flatMap((o, turn) => (o.x || o.y ? [turn] : [])), turn = turns[Math.floor(rnd() * turns.length)]!;
+  const f = p.shapes[i]![turn]!, o = p.out[i]![turn]!, inX = f.w - o.x, inY = f.h - o.y, along = (from: number, to: number, own: number) => Math.round(from + rnd() * Math.max(0, to - from - own));
+  // Its inner part ends at the border or a little further out.
+  const more = Math.floor(rnd() * 4), right = !!o.x && (!o.y || rnd() < 0.5), spot = right ? { turn, x: box.right - inX + more, y: along(box.top, box.bottom, inY) } : { turn, x: along(box.left, box.right, inX), y: box.bottom - inY + more };
+  return { i, spot: { ...at[i]!, ...spot } };
 }
 
 /** A place for a machine where one of its inputs lies on that of another machine, so that one pipe feeds both. */
@@ -497,14 +525,15 @@ function squeezed(p: Problem, at: Placing, across: boolean, line: number, by: nu
 
 export type Effort = 'quick' | 'normal' | 'thorough';
 /** `worker` counts the searches that run side by side. Each takes another way. */
-export interface Options { together?: Together; effort?: Effort; worker?: number; /** Whether what machines share is divided evenly, and how. */ even?: Even }
+export interface Options { together?: Together; effort?: Effort; worker?: number; /** Whether what machines share is divided evenly, and how. */ even?: Even; /** Which structures may stick out past the edge of the map. */ border?: BorderChoice | null }
 
 /**
  * Improves a layout step by step and reports each better one. The result keeps every connection, breaks
  * no rule that the start did not break, and is never worse for the goal. The same layout and seed
  * give the same steps.
  */
-export function* optimize(layout: Layout, catalog: Catalog, goal: Goal, seed = 1, { together = 'off', effort: power = 'normal', worker = 0, even = false }: Options = {}): Generator<Progress, void> {
+export function* optimize(given: Layout, catalog: Catalog, goal: Goal, seed = 1, { together = 'off', effort: power = 'normal', worker = 0, even = false, border = null }: Options = {}): Generator<Progress, void> {
+  const layout = forBorder(given, catalog, border), alone = new Set(border?.parts);
   const more = { quick: 0.4, normal: 1, thorough: 3 }[power];
   const original = readLayout(layout, catalog), read = removeValves(original), OFF: LayoutSettings = { quantum: 'off', clipping: false };
   const relays = relaysOf(layout, catalog);
@@ -604,7 +633,7 @@ export function* optimize(layout: Layout, catalog: Catalog, goal: Goal, seed = 1
     // One machine rarely changes the size of the whole, so moving inwards counts as well.
     const pull = (l: Placing) => {
       let sum = 0, mx = 0, my = 0, all = 0;
-      const box = l.map((q, i) => { const f = p.shapes[i]![q.turn]!; return { x: q.x + f.w / 2, y: q.y + f.h / 2, a: f.w * f.h + 6 }; });
+      const box = l.map((q, i) => { const f = p.shapes[i]![q.turn]!; const o = p.out[i]![q.turn]!, w = f.w - o.x, h = f.h - o.y; return { x: q.x + w / 2, y: q.y + h / 2, a: w * h + 6 }; });
       for (const b of box) { all += b.a; mx += b.a * b.x; my += b.a * b.y; }
       mx /= all; my /= all;
       for (const b of box) sum += b.a * ((b.x - mx) ** 2 + (b.y - my) ** 2);
@@ -614,13 +643,14 @@ export function* optimize(layout: Layout, catalog: Catalog, goal: Goal, seed = 1
     let at = from, now = value(from), top = from;
     if (!movable.length) return from;
     for (let k = 0; k < tries; k++) {
-      const next = at.placing.map((s) => s), size = (i: number) => p.shapes[i]![next[i]!.turn]!;
-      const x0 = Math.min(...next.map((s) => s.x)), y0 = Math.min(...next.map((s) => s.y)), x1 = Math.max(...next.map((s, i) => s.x + size(i).w)), y1 = Math.max(...next.map((s, i) => s.y + size(i).h));
+      const next = at.placing.map((s) => s), size = (i: number) => p.shapes[i]![next[i]!.turn]!, inner = (i: number) => { const f = size(i), o = p.out[i]![next[i]!.turn]!; return { w: f.w - o.x, h: f.h - o.y }; };
+      const x0 = Math.min(...next.map((s) => s.x)), y0 = Math.min(...next.map((s) => s.y)), x1 = Math.max(...next.map((s, i) => s.x + inner(i).w)), y1 = Math.max(...next.map((s, i) => s.y + inner(i).h));
       // Machines at the border are what keeps the layout large.
-      const edge = movable.filter((i) => next[i]!.x === x0 || next[i]!.y === y0 || next[i]!.x + size(i).w === x1 || next[i]!.y + size(i).h === y1);
+      const edge = movable.filter((i) => next[i]!.x === x0 || next[i]!.y === y0 || next[i]!.x + inner(i).w === x1 || next[i]!.y + inner(i).h === y1);
       const i = dice() < 0.5 && edge.length ? pick(edge) : pick(movable), old = next[i]!, kind = dice();
-      const meet = p.clipping && kind > 0.88 ? meeting(p, next, i, dice) : null;
-      if (meet) next[i] = meet;
+      const meet = p.clipping && kind > 0.88 ? meeting(p, next, i, dice) : null, over = p.hangs.length && dice() < 0.1 ? overEdge(p, next, { left: x0, top: y0, right: x1, bottom: y1 }, dice) : null;
+      if (over) next[over.i] = over.spot;
+      else if (meet) next[i] = meet;
       else if (kind < 0.3) next[i] = { ...old, x: old.x + Math.floor(dice() * 5) - 2, y: old.y + Math.floor(dice() * 5) - 2 };
       else if (kind < 0.42) next[i] = { ...old, turn: Math.floor(dice() * p.shapes[i]!.length) };
       else if (kind < 0.55) { const j = pick(movable); if (j === i) continue; next[i] = { ...old, x: next[j]!.x, y: next[j]!.y }; next[j] = { ...next[j]!, x: old.x, y: old.y }; }
@@ -665,10 +695,10 @@ export function* optimize(layout: Layout, catalog: Catalog, goal: Goal, seed = 1
   function* search(toggles: LayoutSettings, dice: () => number, part: number, blocks: Netlist[] = [], roomy: Netlist | null = null): Generator<Progress, void> {
     const list = listFor(toggles);
     sizeFor(blocks[0] ?? list, blocks.length > 0);
-    const first = done, at = (share: number) => first + part * share, quantum = toggles.quantum !== 'off', base = new Problem(layout, list, catalog, goal, toggles, together, false, supply);
+    const first = done, at = (share: number) => first + part * share, quantum = toggles.quantum !== 'off', base = new Problem(layout, list, catalog, goal, toggles, together, false, supply, border);
     // The same with machines joined end to end where they feed each other, in small and larger groups.
-    const joined = blocks.length ? [] : [3, 6].flatMap((most) => { const l = dock(list, catalog, toggles, most); return l ? [new Problem(layout, l, catalog, goal, toggles, together, quantum, supply)] : []; });
-    const problems = blocks.length ? blocks.flatMap((l) => (quantum ? [true, false] : [false]).map((any) => new Problem(layout, any && roomy ? roomy : l, catalog, goal, toggles, together, any, supply))) : huge && joined.length ? [joined[0]!] : quantum ? [new Problem(layout, list, catalog, goal, toggles, together, true, supply), ...joined, base] : [base, ...joined], some = toggles.quantum === 'off' ? [0.6, 1, 0.8, 0.5, 1.3, 0.7] : [0.6, 0.4, 0.8, 0.5, 1, 0.3];
+    const joined = blocks.length ? [] : [3, 6].flatMap((most) => { const l = dock(list, catalog, toggles, most, alone); return l ? [new Problem(layout, l, catalog, goal, toggles, together, quantum, supply, border)] : []; });
+    const problems = blocks.length ? blocks.flatMap((l) => (quantum ? [true, false] : [false]).map((any) => new Problem(layout, any && roomy ? roomy : l, catalog, goal, toggles, together, any, supply, border))) : huge && joined.length ? [joined[0]!] : quantum ? [new Problem(layout, list, catalog, goal, toggles, together, true, supply, border), ...joined, base] : [base, ...joined], some = toggles.quantum === 'off' ? [0.6, 1, 0.8, 0.5, 1.3, 0.7] : [0.6, 0.4, 0.8, 0.5, 1, 0.3];
     let current: Tried | null = null;
     // The arrangement as it is, with its pipes laid again.
     yield report('Laying the pipes again', false);

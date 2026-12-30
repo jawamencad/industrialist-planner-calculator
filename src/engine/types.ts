@@ -104,6 +104,10 @@ export interface PlacedPart {
   unused?: string[];
   /** Automatic tools leave it alone. */
   locked?: true;
+  /** It may stick out past the edge of the map, across, down or both. See `border.ts`. */
+  out?: 'x' | 'y' | 'xy';
+  /** Colors of a pipe by lane, only for looks. See `laneKey`. */
+  paint?: Record<string, string>;
 }
 
 export interface PortRef {
@@ -161,5 +165,7 @@ export interface Layout {
   outside?: Outside[];
   report?: Report[];
   areas?: Area[];
+  /** Colors of pipes by the product in them, only for looks. */
+  colors?: Record<string, string>;
   settings: LayoutSettings;
 }

@@ -6,6 +6,8 @@ export interface CalculatorHost {
   failed(message: string): void;
   /** A new visitor finished or skipped the first tutorial. */
   welcome(): void;
+  /** The first tutorial was finished, not left. The planner goes on from there. */
+  tutorialDone(): void;
 }
 
 /** What the calculator offers to the planner page. */

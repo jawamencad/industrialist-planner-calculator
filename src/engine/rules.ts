@@ -29,6 +29,7 @@ export const RULES = {
   sprinklersPerTank: rule(3, 'wiki', 'One Tree Farm Water Tank serves up to 3 sprinklers. More tanks raise this without needing water themselves.'),
   sharedInput: rule(true, 'seen', 'Two clipped furnaces whose inputs lie on the same tile are both fed by one pipe. Confirmed by the user.'),
   lvIsMediumVoltage: rule(true, 'assumed', 'The wiki says LV Poles connect to all types of machines. HV is still treated as separate.'),
+  borderInside: rule(8, 'assumed', 'How many tiles of a large structure stay inside when the rest sticks out past the edge of the map. The user says that a Cooling Tower can be clipped out like this, and about 8 of its 50 tiles are inside in their picture. The smallest possible number is not tested.'),
   modelsPerPart: rule(1, 'wiki', 'Each building or pipe.'),
   modelsPerConnection: rule(2, 'wiki', 'Each pipe connection.'),
   modelsPerWire: rule(2, 'wiki', 'Each wire.'),

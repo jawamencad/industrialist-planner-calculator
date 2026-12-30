@@ -22,7 +22,7 @@ export function useFirstTutorialPrompt(isAutosaveLoaded: boolean): void {
       .confirm({
         title: 'First Production Chain Tutorial',
         message:
-          'Would you like to walk through building your first production chain, using Gearbox as the example?',
+          'Would you like to walk through building your first production chain, using Gearbox as the example? It then shows how to lay the factory out in the planner.',
         confirmLabel: 'START TUTORIAL',
         cancelLabel: 'SKIP',
         intent: 'info',
