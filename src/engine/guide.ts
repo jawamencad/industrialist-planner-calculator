@@ -193,7 +193,7 @@ export function buildGuide(layout: Layout, catalog: Catalog, names: Names, corne
     const waiting = order.slice(0, i).flatMap((s, k) => ('line' in s && [...lines[s.line]!.from, ...lines[s.line]!.to].some((g) => groups[g] === group) ? [k + 1] : []));
     if (waiting.length) texts.push(`Then connect the pipe${waiting.length > 1 ? 's' : ''} from step ${list(waiting.map(String))}, which already lead${waiting.length > 1 ? '' : 's'} here.`);
     const over = group.flatMap((p) => [...(clipped.get(p.id) ?? [])].map((o) => `${label.get(p.id)} is clipped into ${label.get(o)}. ${turn.get(o) === turn.get(p.id) ? 'Place it right after that one.' : 'That one already stands.'}`));
-    for (const p of group) if (p.out && !within(partBox(p, catalog), box)) over.push(`${label.get(p.id)} sticks out past the edge of the map. Only the side with its pipes stays inside. This is not tested in the game by us, so try it before you build the rest.`);
+    for (const p of group) if (p.out && !within(partBox(p, catalog), box)) over.push(`${label.get(p.id)} sticks out past the edge of the map. Only ${defOf(p)?.pole ? 'its middle, where the wires meet,' : 'the side with its pipes'} stays inside. This is not tested in the game by us, so try it before you build the rest.`);
     steps.push({ title: `Place ${group.length > 1 ? `${group.length}x ` : ''}${def?.name ?? 'unknown part'}`, lines: texts, ids: group.map((p) => p.id), ...spot, ...(over.length ? { notes: over } : {}), ...(first.step ? { step: first.step } : {}) });
     placed.push(...group);
   };

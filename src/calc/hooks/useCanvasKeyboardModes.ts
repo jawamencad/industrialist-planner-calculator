@@ -4,6 +4,7 @@ import { useEffect } from 'react';
 import { useFlowStore } from '../stores/useFlowStore';
 import { areCanvasModesBlocked, useUIStore } from '../stores/useUIStore';
 import { isTutorialActive, useTutorialStore } from '../stores/useTutorialStore';
+import { clipboardKey, keepSelection } from '../../calculator/clipboard';
 
 function isEditableTarget(target: EventTarget | null): target is HTMLElement {
   if (!(target instanceof HTMLElement)) return false;
@@ -72,11 +73,14 @@ export function useCanvasKeyboardModes(): void {
         return;
       }
 
+      if (hasCommandModifier && clipboardKey(event)) return;
+
       if (event.key === 'Alt') {
         event.preventDefault();
         uiStore.pushOverride('delete_mode');
       } else if (event.key === 'Control' || event.key === 'Meta') {
         event.preventDefault();
+        if (!event.repeat) keepSelection();
         uiStore.pushOverride('multi_select');
       } else if (event.key === 'Shift') {
         uiStore.pushOverride('target');
@@ -92,6 +96,7 @@ export function useCanvasKeyboardModes(): void {
       }
       if (uiStore.isRecipeSelectorOpen) return;
 
+      if (event.key === 'Control' || event.key === 'Meta') keepSelection();
       if (event.key === 'Alt') uiStore.popOverride('delete_mode');
       else if (event.key === 'Control' || event.key === 'Meta') uiStore.popOverride('multi_select');
       else if (event.key === 'Shift') uiStore.popOverride('target');

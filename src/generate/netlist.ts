@@ -1,4 +1,5 @@
 import { boundsOf, partBox, rotateGroup } from '../engine/edit';
+import { forksOf } from '../engine/fork';
 import { edgeDistance, findPort, middleOf, partShape, placedEnds, placedNodes } from '../engine/geometry';
 import { RULES } from '../engine/rules';
 import type { Connection, Layout, Outside, PartDef, PlacedPart, PortRef, ProductType, Rotation, Wire } from '../engine/types';
@@ -57,10 +58,10 @@ class Sets {
 /** Reads from a finished layout what has to be connected to what, so that it can be laid out again. */
 export function readLayout(layout: Layout, catalog: Catalog): Netlist {
   const parts = new Map(layout.parts.map((p) => [p.id, p])), defOf = (id: string) => catalog.get(parts.get(id)?.partId ?? '');
-  const fixed = lockedParts(layout, catalog);
+  const fixed = lockedParts(layout, catalog), forks = forksOf(layout, catalog), isOwn = (p: PlacedPart) => !forks.has(p.id) && isPiece(p, catalog);
   const laneOf = (r: PortRef): string | null => {
     const p = parts.get(r.part), d = defOf(r.part);
-    if (!p || !d || !isPiece(p, catalog)) return null;
+    if (!p || !d || !isOwn(p)) return null;
     const port = findPort(d, r.port);
     return `${p.id}|${d.joinedLanes ? '' : port?.type === 'product' ? (port.lane ?? '') : ''}`;
   };
@@ -77,7 +78,7 @@ export function readLayout(layout: Layout, catalog: Catalog): Netlist {
     // Machines joined without a pipe may be taken apart, or joined in another way.
     if (!a && !b) pairs.push(c);
   }
-  const solid = layout.parts.filter((p) => !isPiece(p, catalog) && !isPole(p.id));
+  const solid = layout.parts.filter((p) => !isOwn(p) && !isPole(p.id));
   for (const w of layout.wires) if (!isPole(w.from.part) && !isPole(w.to.part)) devices.join(w.from.part, w.to.part);
 
   // A tree farm only works as long as its parts keep their places around the controller.
@@ -89,6 +90,9 @@ export function readLayout(layout: Layout, catalog: Catalog): Netlist {
 
   // The parts of a turbine only work end to end.
   for (const [a, b] of turbineJoints(solid, catalog)) devices.join(a, b);
+  // An intersection that starts two pipes stays in front of its machine.
+  for (const [id, f] of forks) devices.join(f.at.part, id);
+  const isJoint = (c: Connection) => (forks.get(c.from.part)?.at.part === c.to.part || forks.get(c.to.part)?.at.part === c.from.part);
 
   const nets = new Map<string, { links: Connection[]; marks: Outside[]; pieces: Set<string> }>();
   const net = (lane: string) => { const r = lanes.root(lane); let n = nets.get(r); if (!n) nets.set(r, (n = { links: [], marks: [], pieces: new Set() })); return n; };
@@ -115,7 +119,7 @@ export function readLayout(layout: Layout, catalog: Catalog): Netlist {
     }
   }
   const single = new Set([...used].map((l) => l.slice(0, l.lastIndexOf('|'))));
-  const keptParts = layout.parts.filter((p) => (isPiece(p, catalog) && (fixed.has(p.id) || !single.has(p.id))));
+  const keptParts = layout.parts.filter((p) => (isOwn(p) && (fixed.has(p.id) || !single.has(p.id))));
 
   const plans: NetPlan[] = [];
   for (const n of nets.values()) {
@@ -139,7 +143,7 @@ export function readLayout(layout: Layout, catalog: Catalog): Netlist {
   }
   for (const c of pairs) {
     const held = [c.from, c.to].filter((r) => stay.has(devices.root(r.part))), port = findPort(defOf(c.from.part)!, c.from.port);
-    if (held.length === 2 || port?.type !== 'product') { direct.push(c); continue; }
+    if (isJoint(c) || held.length === 2 || port?.type !== 'product') { direct.push(c); continue; }
     const end = (ref: PortRef, way: 'in' | 'out'): NetEnd => ({ key: refKey(ref), ref, way, name: defOf(ref.part)!.name, amount: c.flow ?? 0 });
     // An end that serves several connections stays one end of one network.
     const a = end(c.from, 'in'), b = end(c.to, 'out'), at = plans.filter((p) => p.ends.some((e) => e.key === a.key || e.key === b.key)), into = at[0];

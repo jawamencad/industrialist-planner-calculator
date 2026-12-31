@@ -65,6 +65,8 @@ export interface StepResult {
   whole: Whole;
   /** For a steam turbine: the parts it is built from. */
   turbine?: { hpt: number; lpt: number };
+  /** For a gas turbine: the parts it is built from, besides the one Generator, Exhaust, Large Compressor and Air Intake1. */
+  gas?: { blades: number; chambers: number; compressors: number; intakes: number; exchangers: number };
 }
 
 /** The step with its machines rounded up. */

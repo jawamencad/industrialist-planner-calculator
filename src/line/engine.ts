@@ -129,7 +129,11 @@ function roundUp(step: Step, line: Line, version: GameVersion, r: SolverPipeline
 }
 
 /** What a steam turbine is built from. In V1.1 the recipe says so, in V1.0 its settings do. */
-function turbineOf(recipe: Recipe, step: Step, version: GameVersion): Pick<StepResult, 'turbine'> {
+function turbineOf(recipe: Recipe, step: Step, version: GameVersion): Pick<StepResult, 'turbine' | 'gas'> {
+  if (recipe.machine_id === 'm_gas_turbine') {
+    const p = (recipe as { parts?: Record<string, number> }).parts, n = (k: string, least = 0) => Math.max(least, Math.round(Number(p?.[k] ?? 0)));
+    return p ? { gas: { blades: n('blades', 1), chambers: n('chambers', 1), compressors: n('medium_compressors'), intakes: n('air_intakes'), exchangers: n('heat_exchangers') } } : {};
+  }
   if (recipe.machine_id !== 'm_modular_turbine') return {};
   const parts = (recipe as { parts?: Record<string, number> }).parts ?? step.settings, by = getSpecialRecipe(step.recipeId, version)?.settings, count = (k: string) => Math.max(0, Math.round(Number(parts[k] ?? by?.[k]?.default ?? 0)));
   return count('lpt_count') ? { turbine: { hpt: count('hpt_count'), lpt: count('lpt_count') } } : {};

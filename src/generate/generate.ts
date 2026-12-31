@@ -1,11 +1,12 @@
-import { partShape } from '../engine/geometry';
+import { findPort, partShape, rotatedSize } from '../engine/geometry';
 import type { Layout, LayoutSettings, PartDef, PlacedPart, PortRef, Report } from '../engine/types';
 import { buildPipes, SIDES, tilesOf } from './pipes';
 import { place, type Group, type Placement } from './place';
 import { buildFarm, farmSpacing, unfold, type Assembled, type Farm } from './farm';
-import { buildTurbine } from './turbine';
+import { branches, buildForks } from './fork';
+import { buildGasTurbine, buildTurbine } from './turbine';
 import { chooseEnds, type Plan, type PlanEnd, type PlanStep } from './plan';
-import { demandsOf, NO_ROOM, powerUp, type Demand } from './power';
+import { demandsOf, NO_ROOM, powerUp, TRANSFORMER, type Demand } from './power';
 import { CAPACITY, Router, type Dir, type Net, type Terminal } from './router';
 
 type Catalog = ReadonlyMap<string, PartDef>;
@@ -21,6 +22,9 @@ interface Link { a: Draft; b: Draft; amount: number; width: 1 | 2; end: PlanEnd;
 
 const CONVERTER = 'pipe_large_4_converter';
 const EPS = 1e-6;
+/** Room for an HV Battery MK2 below a machine, with a tile for pipes in between. */
+const BATTERY = 16;
+const hvNode = (catalog: Catalog) => catalog.get('pole_hv')?.pole?.nodeCapacity ?? Infinity;
 const names = (n: number, machine: string) => (n > 1 ? `${n}x ${machine}` : machine);
 
 const units = (group: string, count: number, ports: string[], total: number): Unit[] => {
@@ -29,7 +33,7 @@ const units = (group: string, count: number, ports: string[], total: number): Un
 };
 
 /** Turns the line into groups of machines and links between single pipe ends. */
-function prepare(plan: Plan, catalog: Catalog, farms: Map<string, Farm>, built: Map<string, Assembled>) {
+function prepare(plan: Plan, catalog: Catalog, farms: Map<string, Farm>, built: Map<string, Assembled>, /** Machines before two pipes started at some of their ends. */ plain: ReadonlyMap<string, PartDef>, quantum: boolean) {
   const report: Report[] = [], reported: { message: string; group: string }[] = [];
   const groups = new Map<string, Group>(), steps = new Map(plan.steps.map((s) => [s.id, s]));
   const sides = new Map<string, Side>(), links: Link[] = [];
@@ -49,16 +53,24 @@ function prepare(plan: Plan, catalog: Catalog, farms: Map<string, Farm>, built: 
     }
     for (const way of ['inputs', 'outputs'] as const) {
       const lost = s[way].some((e) => e.ends?.length && !e.ends.some((id) => def.ports.some((p) => p.id === id)));
-      chooseEnds(s, def, way).forEach(({ ports, why }, i) => {
+      const more = quantum ? [] : chooseEnds(s, def, way, true);
+      chooseEnds(s, plain.get(s.id) ?? def, way, plain.has(s.id)).forEach(({ ports, why: reason, double }, i) => {
+        const why = reason && more[i]?.double ? `${reason}. Turn on Quantum Piping and generate again: then two pipes start there` : reason;
         if (ports) {
-          (way === 'inputs' ? inputs : outputs).push(...ports.map((p) => p.id));
-          sides.set(`${s.id}/${way}/${i}`, { units: units(s.id, s.count, ports.map((p) => p.id), s[way][i]!.rate), width: ports[0]!.width >= 2 ? 2 : 1, at: 0 });
+          const own = double ? branches(ports[0]!.id) : ports.map((p) => p.id);
+          (way === 'inputs' ? inputs : outputs).push(...own);
+          sides.set(`${s.id}/${way}/${i}`, { units: units(s.id, s.count, own, s[way][i]!.rate), width: ports[0]!.width >= 2 ? 2 : 1, at: 0 });
         } else if (why) say(s, lost ? `${s[way][i]!.name} uses another part of this machine, so connect it by hand` : why);
       });
     }
     // More HV than one node of a pole takes needs batteries, which are 15 tiles wide.
-    const hv = catalog.get('pole_hv')?.pole?.nodeCapacity ?? Infinity;
-    groups.set(s.id, { key: s.id, def, count: s.count, layer: layer.get(s.id)!, inputs, outputs, docks: [], ...(s.count > 1 && -s.hv > hv ? { below: 16 } : {}) });
+    groups.set(s.id, { key: s.id, def, count: s.count, layer: layer.get(s.id)!, inputs, outputs, docks: [], ...(s.count > 1 && -s.hv > hvNode(catalog) ? { below: BATTERY } : {}) });
+  }
+
+  // A transformer that turns MV into HV stands next to the machines that make the MV.
+  for (const s of plan.steps) {
+    const own = groups.get(s.id), from = s.mv > 0 && s.hv < 0 && s.machineId === TRANSFORMER ? plan.steps.filter((x) => x.mv < 0 && groups.has(x.id)).sort((a, b) => Math.abs(-a.mv * a.count - s.mv * s.count) - Math.abs(-b.mv * b.count - s.mv * s.count))[0] : undefined;
+    if (own && from) own.near = { key: from.id, after: true };
   }
 
   /** Overlays the next `amount` of two sides, so each unit gets its share from its neighbours in order. */
@@ -169,8 +181,11 @@ function netsOf(links: Link[], parts: Map<string, PlacedPart[]>, catalog: Catalo
   return [...nets.values()];
 }
 
+const laneOfEnd = (catalog: Catalog, a: Assembled, r: PortRef) => { const p = findPort(catalog.get(a.parts.find((x) => x.id === r.part)!.partId)!, r.port); return p?.type === 'product' ? p.lane : undefined; };
+
 /** Builds a whole layout from a line. The same line always gives the same layout. */
-export function generate(plan: Plan, known: Catalog, options: Options): Layout {
+export function generate(line: Plan, known: Catalog, options: Options): Layout {
+  let plan = line;
   // A tree farm is laid out first, and then counts as one large machine.
   const farms = new Map<string, Farm>(), real = new Map<string, { farm: Assembled; parts: PlacedPart[] }>();
   for (const s of plan.steps) { const farm = s.farm && s.inputs.length === 1 && s.outputs.length === 1 && buildFarm(s.farm, known, s.id); if (farm) farms.set(s.id, farm); }
@@ -179,8 +194,19 @@ export function generate(plan: Plan, known: Catalog, options: Options): Layout {
   // So is a steam turbine.
   const built = new Map<string, Assembled>(farms);
   for (const s of plan.steps) { const turbine = s.turbine && buildTurbine(s.turbine, known, s.id); if (turbine) built.set(s.id, turbine); }
+  // And a gas turbine, whose parts need to know what goes where.
+  plan = { ...plan, steps: plan.steps.map((s) => { const made = s.gas && buildGasTurbine(s.gas, s, known, s.id); if (!made) return s; built.set(s.id, made.turbine); return made.step; }) };
+  // Some small ends pass more than one pipe carries, so two pipes start there.
+  const plain = new Map<string, PartDef>();
+  if (options.settings.quantum !== 'off') for (const s of plan.steps) {
+    const def = known.get(s.machineId);
+    if (!def || def.dataStatus === 'incomplete' || built.has(s.id)) continue;
+    const all = [...chooseEnds(s, def, 'inputs', true), ...chooseEnds(s, def, 'outputs', true)], double = all.flatMap((c) => (c.double ? c.ports! : []));
+    const forks = double.length && buildForks(def, double, all.flatMap((c) => (c.ports && !c.double ? c.ports : [])), known, s.id);
+    if (forks) { built.set(s.id, forks); plain.set(s.id, def); }
+  }
   const catalog: Catalog = built.size ? new Map([...known, ...[...built.values()].map((f) => [f.def.id, f.def] as const)]) : known;
-  const { groups: free, docked, links, report, reported, steps } = prepare(plan, catalog, farms, built), groups = [...free, ...docked];
+  const { groups: free, docked, links, report, reported, steps } = prepare(plan, catalog, farms, built, plain, options.settings.quantum !== 'off'), groups = [...free, ...docked];
   let best: { layout: Pick<Layout, 'parts' | 'connections'> & { outside: NonNullable<Layout['outside']> }; failed: Map<string, { message: string; parts: Set<string> }>; missed: number; machines: Map<string, PlacedPart[]>; at: Placement; power: ReturnType<typeof powerUp> } | null = null;
   /** Wires all machines, and says how many found no room for a pole or battery. */
   const wire = (parts: PlacedPart[], machines: Map<string, PlacedPart[]>, at: Placement) => {
@@ -192,7 +218,10 @@ export function generate(plan: Plan, known: Catalog, options: Options): Layout {
   };
   // Wider channels when not everything fits.
   const rooms = [1, 1.5, 2.2, 3.2, 4.5, 6].slice(links.length < 150 ? 0 : links.length < 400 ? 1 : links.length < 1600 ? 2 : 3);
-  for (const room of rooms) {
+  // Once a battery finds no place, one is kept free for each machine that needs it.
+  let reserve = false;
+  for (let turn = 0; turn < rooms.length; turn++) {
+    const room = rooms[turn]!;
     let counter = 0;
     const id = (prefix: string) => `g${prefix}${(counter++).toString(36)}`;
     const at = place(free, room), machines = new Map<string, PlacedPart[]>();
@@ -201,6 +230,10 @@ export function generate(plan: Plan, known: Catalog, options: Options): Layout {
       const step = steps.get(g.key), used = new Set(links.flatMap((l) => [l.a, l.b]).filter((d) => d.group === g.key).map((d) => d.port)), unused = g.def.ports.filter((p) => p.type === 'product' && !used.has(p.id)).map((p) => p.id);
       machines.set(g.key, at.spots.get(g.key)!.map((s) => ({ id: id('m'), partId: g.def.id, ...s, ...(step ? { step: step.id } : {}), ...(unused.length ? { unused } : {}) })));
       for (const m of machines.get(g.key)!) for (const t of tilesOf(m, g.def)) router.block(t.x, t.y);
+    }
+    if (reserve) for (const g of groups) if (g.below) for (const s of at.spots.get(g.key)!) {
+      const size = rotatedSize(g.def.size, s.rotation);
+      for (let y = s.y + size.y + 1; y < s.y + size.y + BATTERY; y++) for (let x = s.x; x < s.x + BATTERY - 1; x++) router.block(x, y);
     }
     const nets = netsOf(links, machines, catalog);
     const finished = router.run(nets, room === rooms.at(-1) ? 2 : 0.5);
@@ -220,11 +253,10 @@ export function generate(plan: Plan, known: Catalog, options: Options): Layout {
     if (best && missed === best.missed && crowded >= best.power.report.filter((r) => r.message.includes(NO_ROOM)).length) continue;
     best = { layout: { parts: [...[...machines.values()].flat(), ...pipes.parts], connections: pipes.connections, outside: pipes.outside }, failed, missed, machines, at, ...wired };
     if (!missed && !crowded) break;
+    if (crowded && !reserve) { reserve = true; turn--; for (const g of free) if (-(steps.get(g.key)?.hv ?? 0) > hvNode(catalog)) g.below = BATTERY; }
   }
   if (!best) return { parts: [], connections: [], wires: [], settings: options.settings, ...(report.length ? { report } : {}) };
 
-  const converters = groups.filter((g) => g.def.id === CONVERTER).flatMap((g) => best!.machines.get(g.key)!.map((m) => m.id));
-  if (converters.length) report.push({ message: 'Large Fluid Pipe Conversions need power, but how much is not known. They are wired, and their power is not counted.', parts: converters });
   const { layout, machines, power } = best;
   for (const g of groups) {
     const step = steps.get(g.key), list = machines.get(g.key)!;
@@ -239,11 +271,18 @@ export function generate(plan: Plan, known: Catalog, options: Options): Layout {
   for (const [step, farm] of built) for (const m of machines.get(step)!) real.set(m.id, { farm, parts: unfold(farm, m, known) });
   const refOf = (r: PortRef): PortRef => { const f = real.get(r.part), e = f?.farm.ends.get(r.port); return e ? { part: `${r.part}_${e.part}`, port: e.port } : r; };
   const link = <T extends { from: PortRef; to: PortRef }>(l: T): T => ({ ...l, from: refOf(l.from), to: refOf(l.to) });
+  // The connections inside each of them.
+  const inner = [...real].flatMap(([m, { farm }]) => (farm.joints ?? []).map((j, i) => {
+    const flow = layout.connections.filter((c) => [c.from, c.to].some((r) => r.part === m && branches(j.port).includes(r.port))), at = (r: PortRef) => ({ part: `${m}_${r.part}`, port: r.port }), lane = farm.ends;
+    // Each lane of the intersection passes on what its pipe carries.
+    const fork = j.from.part === 'm' ? j.to : j.from, end = branches(j.port).find((b) => laneOfEnd(known, farm, lane.get(b)!) === laneOfEnd(known, farm, fork))!, mine = flow.filter((c) => [c.from, c.to].some((r) => r.part === m && r.port === end));
+    return { id: `${m}_j${i}`, from: at(j.from), to: at(j.to), ...(mine[0]?.productId ? { productId: mine[0].productId } : {}), flow: mine.reduce((s, c) => s + (c.flow ?? 0), 0) };
+  }));
   if (real.size) for (const r of report) r.parts = r.parts.flatMap((p) => real.get(p)?.parts.map((q) => q.id) ?? [p]);
   const merged = new Map<string, Report>();
   for (const r of report) { const old = merged.get(r.message); if (old) old.parts.push(...r.parts); else merged.set(r.message, { ...r, parts: [...r.parts] }); }
   return {
-    parts: [...layout.parts.flatMap((p) => real.get(p.id)?.parts ?? [p]), ...power.parts], connections: layout.connections.map(link), wires: power.wires.map(link), outside: [...layout.outside, ...power.outside],
+    parts: [...layout.parts.flatMap((p) => real.get(p.id)?.parts ?? [p]), ...power.parts], connections: [...layout.connections.map(link), ...inner], wires: power.wires.map(link), outside: [...layout.outside, ...power.outside],
     settings: options.settings, ...(merged.size ? { report: [...merged.values()] } : {}),
   };
 }

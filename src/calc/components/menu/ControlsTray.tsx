@@ -14,6 +14,10 @@ import {
   Eraser,
   Undo,
   Redo,
+  Copy,
+  Scissors,
+  ClipboardPaste,
+  Link2,
   ChevronUp,
   ChevronDown,
 } from 'lucide-react';
@@ -29,6 +33,7 @@ import {
   completeTutorialAction,
   isTutorialActive,
 } from '../../stores/useTutorialStore';
+import { canCopy, copy, paste } from '../../../calculator/clipboard';
 import styles from './ControlsTray.module.css';
 
 interface ButtonConfig {
@@ -82,8 +87,11 @@ const BUTTONS: ButtonConfig[] = [
     label: 'Compute',
     type: 'action',
     Icon: Cpu,
+    dividerRight: true,
     dividerBottom: true,
   },
+  { id: 'copy', label: 'Copy', type: 'action', Icon: Copy, dividerBottom: true },
+  { id: 'cut', label: 'Cut', type: 'action', Icon: Scissors, dividerBottom: true },
   {
     id: 'coming_soon',
     label: 'Coming Soon',
@@ -106,7 +114,9 @@ const BUTTONS: ButtonConfig[] = [
   },
   { id: 'clear_canvas', label: 'Clear', type: 'action', Icon: Eraser },
   { id: 'undo', label: 'Undo', type: 'action', Icon: Undo },
-  { id: 'redo', label: 'Redo', type: 'action', Icon: Redo },
+  { id: 'redo', label: 'Redo', type: 'action', Icon: Redo, dividerRight: true },
+  { id: 'paste', label: 'Paste', type: 'action', Icon: ClipboardPaste },
+  { id: 'paste_linked', label: 'Paste linked', type: 'action', Icon: Link2 },
 ];
 
 const UNWIRED_IDS = new Set(['coming_soon']);
@@ -251,6 +261,18 @@ export function ControlsTray() {
         });
     } else if (btn.id === 'clear_canvas') {
       setNodesAndEdges([], []);
+    } else if (btn.id === 'copy' || btn.id === 'cut') {
+      if (canCopy()) copy(btn.id === 'cut');
+      else
+        void useUIStore.getState().confirm({
+          title: 'Nothing Selected',
+          message: 'Hold Ctrl and click the machines you want, or click a group. Then choose Copy or Cut.',
+          confirmLabel: 'OK',
+          cancelLabel: 'CLOSE',
+          intent: 'info',
+        });
+    } else if (btn.id === 'paste' || btn.id === 'paste_linked') {
+      paste(btn.id === 'paste_linked');
     } else if (btn.id === 'undo') {
       undo();
     } else if (btn.id === 'redo') {
@@ -330,6 +352,14 @@ export function ControlsTray() {
                 onClick={() => handleButtonClick(btn)}
                 disabled={isDisabled}
                 data-tutorial-control-id={btn.id}
+                title={
+                  {
+                    copy: 'Copy the selected machines (Ctrl+C)',
+                    cut: 'Cut the selected machines (Ctrl+X)',
+                    paste: 'Paste a separate copy (Ctrl+V)',
+                    paste_linked: 'Paste, and connect to the same supplies as the original (Ctrl+Shift+V)',
+                  }[btn.id]
+                }
               >
                 <Icon size={16} className={styles['controls-tray-button-icon']} />
                 <span className={styles['controls-tray-button-label']}>{label}</span>

@@ -9,11 +9,12 @@ type Catalog = ReadonlyMap<string, PartDef>;
  * Structures that may stick out past the edge of the map, with the reason. Only large ones that work on their own and have
  * everything that needs a pipe or a wire close to one edge. `first` marks those that are chosen unless the user says otherwise.
  */
-export const BORDER_PARTS: Record<string, { first: boolean; why: string }> = {
+export const BORDER_PARTS: Record<string, { first: boolean; why: string; /** Tiles that stay inside, when not the usual number. */ inside?: number }> = {
   m_cooling_tower: { first: true, why: 'Both pipes are at one corner, and it needs no power.' },
   m_festive_cooling_tower: { first: true, why: 'Both pipes are at one corner, and it needs no power.' },
   m_exhaust_stack: { first: true, why: 'All pipes are on one side, and it needs no power.' },
   m_underground_waste_facility: { first: true, why: 'All pipes and its power are on one side.' },
+  pole_hv: { first: true, why: 'Its middle, where the wires are taken to meet, stays inside.', inside: RULES.borderInsidePole.value },
   m_coal_power_plant: { first: false, why: 'All pipes and its power are at one end, but its data node ends up outside.' },
   m_festive_coal_power_plant: { first: false, why: 'All pipes and its power are at one end, but its data node ends up outside.' },
 };
@@ -23,9 +24,11 @@ export interface BorderChoice { sides: 'side' | 'corner'; parts: string[] }
 interface Span { from: number; to: number; /** The edge of the machine that this part begins at. */ low: boolean }
 /** The part of a machine that has to stay inside, across and down: every pipe end and power node, and never less than the rule says. */
 export function insideOf(def: PartDef, rotation: Rotation): { x: Span; y: Span } {
-  const shape = partShape(def, rotation), size = rotatedSize(def.size, rotation), tiles = [...shape.ends.flatMap((e) => e.tiles), ...shape.nodes.filter((n) => n.port.power_type === 'MV' || n.port.power_type === 'HV').map((n) => ({ x: Math.floor(n.centre.x), y: Math.floor(n.centre.y) }))];
+  // A node exactly in the middle belongs to the top left half of the part before it is turned, so that the same half stays inside when the layout turns.
+  const half = { x: rotation === 1 || rotation === 2 ? 0 : -1e-6, y: rotation > 1 ? 0 : -1e-6 };
+  const shape = partShape(def, rotation), size = rotatedSize(def.size, rotation), tiles = [...shape.ends.flatMap((e) => e.tiles), ...shape.nodes.filter((n) => n.port.power_type === 'MV' || n.port.power_type === 'HV').map((n) => ({ x: Math.floor(n.centre.x + half.x), y: Math.floor(n.centre.y + half.y) }))];
   const span = (at: number[], long: number): Span => {
-    const least = Math.min(long, RULES.borderInside.value);
+    const least = Math.min(long, BORDER_PARTS[def.id]?.inside ?? RULES.borderInside.value);
     if (!at.length) return { from: 0, to: long, low: true };
     const a = Math.max(0, Math.min(...at)), b = Math.min(long, Math.max(...at) + 1), low = a <= long - b;
     return low ? { from: 0, to: Math.max(b, least), low } : { from: Math.min(a, long - least), to: long, low };

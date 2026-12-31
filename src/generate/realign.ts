@@ -10,6 +10,7 @@ const sideOf = (d: Point): Side => (d.x > 0 ? 'right' : d.x < 0 ? 'left' : d.y >
 /**
  * Some machine ends were a tile off in earlier versions of our data. Where a pipe of an older layout still
  * leads to the old spot, this moves its last piece over and makes the piece next to it shorter or longer.
+ * A straight stretch in front of the machine moves as a whole, up to its first corner.
  * Where that is not enough, only that pipe is laid again. What still does not fit is counted in `left`,
  * and the checks show it.
  */
@@ -28,7 +29,7 @@ export function realign(layout: Layout, catalog: ReadonlyMap<string, PartDef>, i
       for (const c of now.connections) {
         const mine = c.from.part === m.id && c.from.port === port ? c.to : c.to.part === m.id && c.to.port === port ? c.from : null, last = mine && now.parts.find((p) => p.id === mine.part);
         if (!last || !catalog.has(last.partId) || !placedEnds(last, catalog.get(last.partId)!).some((e) => e.port.id === mine.port && e.tiles.some((t) => t.x === from.x && t.y === from.y))) continue;
-        const next = shift(now, last, from, to, catalog, id);
+        const next = shift(now, last, from, to, catalog, id) ?? slide(now, last, from, to, catalog, id);
         if (next) { now = next; moved++; } else again.set(c.id, { id: c.id, machine: m.id, port });
       }
     }
@@ -95,4 +96,26 @@ function shift(l: Layout, last: PlacedPart, from: Point & { side: Side }, to: Po
   } else if (standing.length) return null;
   if (behind) chain(behind, far(behind), from, ['short'], ACROSS[on]);
   return { ...l, parts, connections };
+}
+
+/** Moves the straight pieces that lead away from the machine sideways by one tile, together with the corner that they end in. Null when there is no simple way. */
+function slide(l: Layout, last: PlacedPart, from: Point & { side: Side }, to: Point, catalog: ReadonlyMap<string, PartDef>, id: (prefix: string) => string): Layout | null {
+  const kind = /^(.+)_(short|medium|long)$/.exec(last.partId)?.[1], d = { x: to.x - from.x, y: to.y - from.y }, out = STEP[from.side], run = new Set<PlacedPart>();
+  if (!kind || Math.abs(d.x) + Math.abs(d.y) !== 1 || d.x * out.x + d.y * out.y) return null;
+  const tiles = (p: PlacedPart) => { const { size } = catalog.get(p.partId)!, w = p.rotation % 2 ? size.y : size.x, h = p.rotation % 2 ? size.x : size.y; return Array.from({ length: w * h }, (_, i) => ({ x: p.x + (i % w), y: p.y + Math.floor(i / w) })); };
+  let piece = last, x = from.x, y = from.y;
+  while (new RegExp(`^${kind}_(short|medium|long)$`).test(piece.partId)) {
+    const all = tiles(piece), ends = placedEnds(piece, catalog.get(piece.partId)!), far = ends.find((e) => e.side === from.side);
+    if (run.has(piece) || !far || !all.some((t) => t.x === x && t.y === y) || l.outside?.some((o) => o.at.part === piece.id)) return null;
+    run.add(piece);
+    const c = l.connections.filter((q) => [q.from, q.to].some((r) => r.part === piece.id && r.port === far.port.id));
+    if (c.length !== 1) return null;
+    const goal = c[0]!.from.part === piece.id ? c[0]!.to : c[0]!.from, next = l.parts.find((p) => p.id === goal.part);
+    if (!next || !catalog.has(next.partId)) return null;
+    x += out.x * all.length; y += out.y * all.length; piece = next;
+  }
+  if (!placedEnds(piece, catalog.get(piece.partId)!).some((e) => e.side === ACROSS[from.side] && e.tiles.some((t) => t.x === x && t.y === y))) return null;
+  const goals = new Set([...run].flatMap((p) => tiles(p).map((t) => `${t.x + d.x},${t.y + d.y}`)));
+  if (l.parts.some((p) => !run.has(p) && catalog.has(p.partId) && tiles(p).some((t) => goals.has(`${t.x},${t.y}`)))) return null;
+  return shift({ ...l, parts: l.parts.map((p) => (run.has(p) ? { ...p, x: p.x + d.x, y: p.y + d.y } : p)) }, piece, { x, y, side: from.side }, { x: x + d.x, y: y + d.y }, catalog, id);
 }

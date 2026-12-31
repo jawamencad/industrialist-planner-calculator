@@ -1,7 +1,7 @@
 import type { PartDef, ProductPort, ProductType } from '../engine/types';
 import type { Line, PortResult, Solved } from '../line/model';
 import { farmSpec, type FarmSpec } from './farm';
-import type { TurbineSpec } from './turbine';
+import type { GasTurbineSpec, TurbineSpec } from './turbine';
 import { CAPACITY } from './router';
 
 /** What the generator needs to know about a production line. */
@@ -14,6 +14,8 @@ export interface PlanEnd {
   /** Per second, for all machines together. */
   rate: number;
   ends?: string[];
+  /** Every so many ends at least get their share, one for each part of a turbine. */
+  each?: number;
   link?: string;
   /** Leftovers need no exit. */
   voidable: boolean;
@@ -29,6 +31,8 @@ export interface PlanStep {
   farm?: FarmSpec;
   /** What a steam turbine is made of. */
   turbine?: TurbineSpec;
+  /** What a gas turbine is made of. */
+  gas?: GasTurbineSpec;
   /** MF/s for one machine at full power. Negative when it makes power. */
   mv: number;
   hv: number;
@@ -40,7 +44,7 @@ export function planOf(line: Line, solved: Solved): Plan {
     const r = solved.steps[s.id];
     if (!r || !r.whole.machines) return [];
     const { mvUse, mvOutput, hvUse, hvOutput } = r.power, each = s.count || 1;
-    return [{ id: s.id, machine: r.machine, machineId: r.machineId, count: r.whole.machines, inputs: r.inputs.map(end), outputs: r.outputs.map(end), mv: (mvUse - mvOutput) / each, hv: (hvUse - hvOutput) / each, ...(r.machineId === 'm_tree_farm' ? { farm: farmSpec({ ...s.settings, ...r.whole.settings }) } : {}), ...(r.turbine ? { turbine: r.turbine } : {}), ...(r.whole.turbine ? { hv: -r.whole.turbine.hvOutput / r.whole.machines } : {}), ...(r.whole.farm ? { mv: r.whole.farm.mv / r.whole.machines } : {}) }];
+    return [{ id: s.id, machine: r.machine, machineId: r.machineId, count: r.whole.machines, inputs: r.inputs.map(end), outputs: r.outputs.map(end), mv: (mvUse - mvOutput) / each, hv: (hvUse - hvOutput) / each, ...(r.machineId === 'm_tree_farm' ? { farm: farmSpec({ ...s.settings, ...r.whole.settings }) } : {}), ...(r.turbine ? { turbine: r.turbine } : {}), ...(r.gas ? { gas: r.gas } : {}), ...(r.whole.turbine ? { hv: -r.whole.turbine.hvOutput / r.whole.machines } : {}), ...(r.whole.farm ? { mv: r.whole.farm.mv / r.whole.machines } : {}) }];
   });
   const flows: PlanFlow[] = line.flows.map(({ id, ...f }) => ({ ...f, rate: solved.flows[id]?.rate ?? 0 }));
   // A small tree farm takes what its own sprinklers need, which is more than its part of a large farm. Pumps
@@ -79,10 +83,13 @@ const LABELS: Record<string, { inputs: Record<string, string[]>; outputs: Record
   m_gas_condenser: { inputs: { '*': ['port_1'] }, outputs: { 'p_water-free_gas': ['port_2'], p_hydrogen_sulfide: ['port_3'], p_crude_oil: ['port_4'], p_water: ['port_5'] } },
 };
 
-export interface Chosen { ports: ProductPort[] | null; why?: string }
+export interface Chosen { ports: ProductPort[] | null; why?: string; /** One small end that needs two pipes. */ double?: true }
 
-/** Picks the pipe ends of one machine for each thing it takes or gives. No end serves two products. */
-export function chooseEnds(step: PlanStep, def: PartDef, way: 'inputs' | 'outputs'): Chosen[] {
+/**
+ * Picks the pipe ends of one machine for each thing it takes or gives. No end serves two products. A large end is
+ * used where small ones are not enough. With `double`, two pipes may start at a small end that can pass that much.
+ */
+export function chooseEnds(step: PlanStep, def: PartDef, way: 'inputs' | 'outputs', double = false): Chosen[] {
   const all = def.ports.filter((p): p is ProductPort => p.type === 'product' && p.direction !== (way === 'inputs' ? 'output' : 'input'));
   const entries = step[way], labels = LABELS[def.id]?.[way];
   const named = entries.map((e): ProductPort[] => {
@@ -104,14 +111,16 @@ export function chooseEnds(step: PlanStep, def: PartDef, way: 'inputs' | 'output
     if (at === order.length) return true;
     const i = order[at]!, free = named[i]!.filter((p) => !used.has(groups(p)));
     // Few and small ends first, then more or larger ones until the flow fits.
-    const ways: ProductPort[][] = [];
+    const ways: Chosen[] = [], each = entries[i]!.each ?? 1;
     for (const width of [1, 2] as const) {
-      const fit = free.filter((p) => p.width === width), n = Math.max(1, Math.ceil(need[i]! / CAPACITY[width] - 1e-9));
-      for (let s = 0; s + n <= fit.length; s++) ways.push(fit.slice(s, s + n));
+      const fit = free.filter((p) => p.width === width), n = each * Math.max(1, Math.ceil(need[i]! / each / CAPACITY[width] - 1e-9));
+      for (let s = 0; s + n <= fit.length; s++) ways.push({ ports: fit.slice(s, s + n) });
     }
-    for (const ports of ways) {
+    if (double && each === 1 && need[i]! > CAPACITY[1] + 1e-6 && need[i]! <= 2 * CAPACITY[1] + 1e-6) for (const p of free) if (p.width === 1 && p.product_type === 'Fluid' && (p.capacityL ?? 0) >= need[i]! - 1e-6) ways.push({ ports: [p], double: true });
+    for (const found of ways) {
+      const ports = found.ports!;
       ports.forEach((p) => used.add(groups(p)));
-      result[i] = { ports };
+      result[i] = found;
       if (pick(at + 1)) return true;
       ports.forEach((p) => used.delete(groups(p)));
       result[i] = { ports: null };
@@ -126,7 +135,7 @@ export function chooseEnds(step: PlanStep, def: PartDef, way: 'inputs' | 'output
       const width = free.some((p) => p.width === 2) && need[i]! > CAPACITY[1] ? 2 : 1, fit = free.filter((p) => p.width === width);
       const n = Math.max(1, Math.ceil(need[i]! / CAPACITY[width] - 1e-9));
       if (fit.length >= n) { result[i] = { ports: fit.slice(0, n) }; fit.slice(0, n).forEach((p) => used.add(groups(p))); }
-      else result[i] = { ports: null, why: !named[i]!.length ? `which pipe end is for ${entries[i]!.name} is not known` : free.length ? `one machine needs ${Math.round(need[i]!)}/s ${entries[i]!.name}, but the pipe there carries ${CAPACITY[1]}/s` : `there is no free pipe end left for ${entries[i]!.name}` };
+      else result[i] = { ports: null, why: !named[i]!.length ? `which pipe end is for ${entries[i]!.name} is not known` : free.length ? `one machine ${way === 'inputs' ? 'takes' : 'gives'} ${Math.round(need[i]!)}/s ${entries[i]!.name}, but the pipe there carries ${CAPACITY[1]}/s` : `there is no free pipe end left for ${entries[i]!.name}` };
     }
   }
   entries.forEach((e, i) => { if (need[i]! > 1e-9 && !result[i]!.ports && !result[i]!.why) result[i]!.why = `which pipe end is for ${e.name} is not known`; });

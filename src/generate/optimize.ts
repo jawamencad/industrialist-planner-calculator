@@ -9,7 +9,7 @@ import { frontOf } from './generate';
 import { farmSpacing } from './farm';
 import { standInRows, type Even } from './rows';
 import { useJunctions } from './halves';
-import { joinSelf } from './self';
+import { connectSelf, joinSelf } from './self';
 import { isEven, removeValves } from './valves';
 import { centreOf, readLayout, refKey, shapesOf, softTouch, type NetEnd, type Netlist, type Shape, relaysOf } from './netlist';
 import { buildPipes, tilesOf } from './pipes';
@@ -539,7 +539,7 @@ export function* optimize(given: Layout, catalog: Catalog, goal: Goal, seed = 1,
   const relays = relaysOf(layout, catalog);
   // Large poles need so much room that they are arranged together with the machines.
   const list: Netlist = { ...read, clusters: [...read.clusters, ...layout.parts.filter((p) => (['pole_hv', 'pole_hmvt', 'battery_hv_mk2'].includes(p.partId) || relays.has(p.id)) && !read.poles.includes(p)).map((p) => ({ parts: [p], fixed: false }))] };
-  /** With quantum piping, machines that feed themselves need no pipe for that. */
+  /** Machines that feed themselves need no pipe for that. */
   const listFor = (toggles: LayoutSettings) => joinSelf(list, catalog, toggles);
   let n = 0, large = false, huge = false, ease = 1, effort = 0;
   const count = (l: Layout) => { const { problems } = analyse(l, catalog); return { errors: problems.filter((x) => x.severity === 'error').length, warnings: problems.length }; };
@@ -590,6 +590,14 @@ export function* optimize(given: Layout, catalog: Catalog, goal: Goal, seed = 1,
   };
   const report = (text: string, fresh: boolean): Progress => ({ done, text, ...(fresh ? { best } : {}) });
   if (!n || !list.clusters.some((c) => !c.fixed) && !list.nets.length) return;
+  // Machines that feed themselves lose their pipe at once, as large designs may find nothing else.
+  const names = new Set([...layout.parts, ...layout.connections, ...layout.wires, ...(layout.outside ?? [])].map((x) => x.id));
+  let used = 0;
+  const own = connectSelf(layout, catalog, (p) => { let id; do id = `own${p}${++used}`; while (names.has(id)); return id; });
+  if (own.count) {
+    const now = count(own.layout), score = scoreOf(own.layout, catalog, together);
+    if (now.errors <= start.errors && now.warnings <= start.warnings && isBetter(score, best.score, goal)) { best = { layout: own.layout, score, errors: now.errors }; errors = now.errors; yield report('Connecting machines to themselves', true); }
+  }
 
   /** Pulls the layout together line by line, laying all pipes again each time. */
   function* squeeze(from: Tried, share: number, passes: number, text: string): Generator<Progress, Tried> {

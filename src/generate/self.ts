@@ -7,9 +7,8 @@ import { relink } from './repair';
 
 type Catalog = ReadonlyMap<string, PartDef>;
 
-/** What a machine gives and takes back itself, in the same amount. Ends of one machine connect at any distance, so that needs no pipe. */
+/** What a machine gives and takes back itself, in the same amount. Ends of one machine connect at any distance, so that needs no pipe, also with quantum piping off. */
 function loops(list: Netlist, catalog: Catalog, settings: LayoutSettings): { net: NetPlan; from: NetEnd; to: NetEnd }[] {
-  if (settings.quantum === 'off') return [];
   const parts = new Map(list.clusters.flatMap((c) => c.parts.map((p) => [p.id, p] as const))), out: { net: NetPlan; from: NetEnd; to: NetEnd }[] = [];
   for (const net of list.nets) {
     const free = new Set(net.ends);
@@ -41,7 +40,6 @@ export function joinSelf(list: Netlist, catalog: Catalog, settings: LayoutSettin
 
 /** Pipes of a finished layout that only lead from machines back to themselves, and the connections that replace them. */
 export function selfPipes(layout: Layout, catalog: Catalog): Connection[][] {
-  if (layout.settings.quantum === 'off') return [];
   const list = readLayout(layout, catalog), found = loops(list, catalog, layout.settings), piped = new Set(layout.connections.filter((c) => c.from.part !== c.to.part).map((c) => `${c.from.part}|${c.from.port}`));
   return list.nets.flatMap((net) => { const own = found.filter((l) => l.net === net); return own.length && own.length * 2 === net.ends.length && own.every((l) => piped.has(l.from.key)) ? [own.map((l) => linkOf('', l))] : []; });
 }

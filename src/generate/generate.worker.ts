@@ -16,7 +16,7 @@ self.onmessage = async ({ data: { version, line, edits, options } }: MessageEven
     const [data] = await Promise.all([loadGameData(version), ready()]);
     const solved = solve(line, version), catalog = applyEdits(buildCatalog(data), edits);
     let n = 0;
-    // With quantum piping, a machine that feeds itself needs no pipe for that.
+    // A machine that feeds itself needs no pipe for that.
     const { layout } = connectSelf(generate(planOf(line, solved), catalog, options), catalog, (p) => `s${p}${(n++).toString(36)}`);
     // What is wrong in the line itself also explains gaps in the layout.
     const wrong = solved.problems.filter((p) => p.severity === 'error').map((p) => ({ message: `In the calculator: ${p.message}`, parts: [] }));

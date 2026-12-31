@@ -1,3 +1,4 @@
+import { forksOf, moveForks } from '../engine/fork';
 import { distance, endDistance, endsTouch, findPort, partShape, placedEnds, placedNodes } from '../engine/geometry';
 import { RULES } from '../engine/rules';
 import type { Connection, Layout, Outside, PartDef, PlacedPart, Point, PortRef, ProductType, Report, Wire } from '../engine/types';
@@ -22,7 +23,8 @@ export interface Repair { layout: Layout; rerouted: number; rewired: number; rep
  * Repairs pipes and wires after parts were moved. Only networks that lead to a moved part, or that a
  * moved part now stands on, are laid again. Everything else stays exactly as it is.
  */
-export function repair(before: Layout, moved: Layout, ids: ReadonlySet<string>, catalog: Catalog, id: (prefix: string) => string): Repair {
+export function repair(before: Layout, after: Layout, picked: ReadonlySet<string>, catalog: Catalog, id: (prefix: string) => string): Repair {
+  const { layout: moved, ids } = moveForks(before, after, picked, catalog);
   const same: Repair = { layout: moved, rerouted: 0, rewired: 0, report: [] };
   const def = (p: PlacedPart) => catalog.get(p.partId);
   const isPiece = (p: PlacedPart) => def(p)?.kind === 'pipe' && PIECE.test(p.partId);
@@ -86,8 +88,8 @@ export function editPipe(layout: Layout, catalog: Catalog, lane: string, way: 'a
   return { layout: { ...free.layout, parts: [...free.layout.parts, ...[...loose].filter((p) => !gone.has(p))] }, report: [], loose: gone.size };
 }
 
-function rerouteAfter(before: Layout, moved: Layout, ids: ReadonlySet<string>, catalog: Catalog, isPiece: (p: PlacedPart) => boolean, id: (prefix: string) => string, was?: Catalog, without?: ReadonlySet<string>, pick?: { lane: string; drop: boolean }): { layout: Layout; count: number; report: Report[] } {
-  const parts = new Map(moved.parts.map((p) => [p.id, p])), old = new Map(before.parts.map((p) => [p.id, p]));
+function rerouteAfter(before: Layout, moved: Layout, ids: ReadonlySet<string>, catalog: Catalog, isPipe: (p: PlacedPart) => boolean, id: (prefix: string) => string, was?: Catalog, without?: ReadonlySet<string>, pick?: { lane: string; drop: boolean }): { layout: Layout; count: number; report: Report[] } {
+  const parts = new Map(moved.parts.map((p) => [p.id, p])), old = new Map(before.parts.map((p) => [p.id, p])), forks = forksOf(moved, catalog), isPiece = (p: PlacedPart) => !forks.has(p.id) && isPipe(p);
   const defOf = (p: PlacedPart) => catalog.get(p.partId)!;
   const endOf = (map: Map<string, PlacedPart>, r: PortRef) => { const p = map.get(r.part), d = p && (map === old && was ? was : catalog).get(p.partId); return p && d && placedEnds(p, d).find((e) => e.port.id === r.port); };
   const meets = (map: Map<string, PlacedPart>, c: Connection) => {

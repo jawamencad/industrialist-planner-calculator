@@ -114,7 +114,7 @@ const atOrigin = (clip: Clip, catalog: Catalog): Clip => {
   return b ? { ...clip, parts: clip.parts.map((p) => ({ ...p, x: p.x - b.x, y: p.y - b.y })) } : clip;
 };
 
-const CORRECTED = 'Some pipe ends of the Plastic Refinery and the Plastic Production Facility';
+const CORRECTED = 'Some pipe ends of the Coal Power Plant, the Plastic Refinery and the Plastic Production Facility';
 /** A design from before a machine end was corrected, with its pipes moved to the right spot. */
 function aligned(design: Design, catalog: Catalog, edits: PartEdits): { design: Design; note?: string } {
   const clean = untangle(design.layout, catalog), { layout, moved, left } = realign(clean.layout, catalog, newId, (id) => id in edits);

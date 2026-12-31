@@ -27,15 +27,21 @@ export const SOFT_EDGES: Record<string, [number, number, number, number]> = {
  * the user, with a screenshot.
  * The inputs of the Plastic Production Facility are over the fifth and seventh of its 8 tiles, counted from the side
  * where the output is. Measured in the user's screenshot of two that stand side by side.
+ * Both item inputs of the Coal Power Plant are over the 16th and 17th tile from the end with the large pipes, not the
+ * 15th and 16th. Seen by the user in the game, and the same in the wiki's drawing. The festive one is taken to be equal.
  */
 export const PORTS: Record<string, Record<string, Partial<Pick<ProductPort, 'x' | 'y'>>>> = {
   m_plastic_refinery: { m_plastic_refinery_port_4: { x: 12 } },
   m_plastic_production_facility: { m_plastic_production_facility_port_3: { y: 6 }, m_plastic_production_facility_port_4: { y: 4 } },
+  m_coal_power_plant: { m_coal_power_plant_port_6: { x: 15 }, m_coal_power_plant_port_7: { x: 16 } },
+  m_festive_coal_power_plant: { m_festive_coal_power_plant_port_6: { x: 15 }, m_festive_coal_power_plant_port_7: { x: 16 } },
 };
-/** Where these ends were in earlier versions of the planner, to correct the pipes of older designs. */
+/** Where these ends were in earlier versions of the planner, to correct the pipes of older designs. Where one end takes the old place of another, that other one comes first. */
 export const MOVED_PORTS: typeof PORTS = {
   m_plastic_refinery: { m_plastic_refinery_port_4: { x: 13 } },
   m_plastic_production_facility: { m_plastic_production_facility_port_3: { y: 5 }, m_plastic_production_facility_port_4: { y: 3 } },
+  m_coal_power_plant: { m_coal_power_plant_port_7: { x: 15 }, m_coal_power_plant_port_6: { x: 14 } },
+  m_festive_coal_power_plant: { m_festive_coal_power_plant_port_7: { x: 15 }, m_festive_coal_power_plant_port_6: { x: 14 } },
 };
 
 /**

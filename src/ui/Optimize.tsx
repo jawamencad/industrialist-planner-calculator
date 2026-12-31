@@ -59,8 +59,8 @@ export function Optimize() {
           <div className="sticks">{large.map((id) => (
             <label key={id} title={BORDER_PARTS[id]!.why}><input type="checkbox" checked={mayStick(id, changed)} disabled={running} onChange={() => useOptimize.setState({ changed: changed.includes(id) ? changed.filter((x) => x !== id) : [...changed, id] })} />{catalog.get(id)?.name}</label>
           ))}</div>
-          <p className="muted">These may hang over the {border === 'corner' ? 'right side and the bottom' : 'right side'}, with their pipes inside. The part outside does not count as area. Turn the whole layout to use another side of the map. How far the game lets them out is assumed, so try one there first.</p>
-        </> : <p className="muted">Nothing in this layout can hang over the edge. Cooling Towers, Exhaust Stacks, Underground Waste Facilities and Coal Power Plants can.</p>)}
+          <p className="muted">These may hang over the {border === 'corner' ? 'right side and the bottom' : 'right side'}, with their pipes and wires inside. The part outside does not count as area. Turn the whole layout to use another side of the map. How far the game lets them out is assumed, so try one there first.</p>
+        </> : <p className="muted">Nothing in this layout can hang over the edge. Cooling Towers, Exhaust Stacks, Underground Waste Facilities, HV Poles and Coal Power Plants can.</p>)}
         <label>Even split
           <select value={even || 'off'} disabled={running} onChange={(e) => { const v = e.target.value; useOptimize.setState({ even: v === 'junctions' || v === 'valves' ? v : false }); e.currentTarget.blur(); }}>
             <option value="off">Off</option><option value="junctions">Junctions first</option><option value="valves">Valves, junctions for halves</option>

@@ -611,7 +611,7 @@ export class Scene {
       if (def.kind !== 'pipe') return { end, at: endPoint(end, 0), gap: 0.4, color: null };
       const node = pipeNode(def, p.rotation, def.joinedLanes ? null : end.port.lane ?? '', end.port.id);
       // What leaves a bypass along the valve runs beside the output node, so that both can be seen.
-      return { end, def, at: { x: node.at.x + p.x, y: node.at.y + p.y }, gap: nodeSize(def), color: node.color };
+      return { end, def, at: { x: node.at.x + p.x, y: node.at.y + p.y }, gap: nodeSize(def, def.joinedLanes ? null : end.port.lane ?? ''), color: node.color };
     };
     const a = find(c.from), b = find(c.to);
     if (!a || !b) return null;

@@ -240,6 +240,9 @@ const BASE_HELP_ARTICLES: HelpArticle[] = [
       'clear',
       'undo',
       'redo',
+      'copy',
+      'cut',
+      'paste',
     ],
     sections: [
       {
@@ -257,6 +260,8 @@ const BASE_HELP_ARTICLES: HelpArticle[] = [
           'Research opens the research tree, difficulty, and machine availability settings.',
           'Rate switches between per-second, per-minute, per-hour, and raw recipe-cycle values.',
           'Clear removes the current graph. Undo and Redo move through its edit history.',
+          'Copy and Cut take the selected machines and the connections between them. Paste adds a separate copy, also in another design.',
+          'Paste linked also connects the copy to the machines that supply the original, or take what it gives. Connections that would join both into one loop are left out.',
         ],
       },
     ],
@@ -341,6 +346,7 @@ const BASE_HELP_ARTICLES: HelpArticle[] = [
           'Hold Ctrl (Windows/Linux) or Command (Mac) to use Multi-select temporarily.',
           'Hold Shift to use Target temporarily.',
           'Undo with Ctrl/Command+Z. Redo with Ctrl/Command+Y or Ctrl/Command+Shift+Z.',
+          'Copy with Ctrl/Command+C, cut with Ctrl/Command+X, paste with Ctrl/Command+V. Ctrl/Command+Shift+V is Paste linked.',
         ],
       },
       {

@@ -27,6 +27,8 @@ export interface ProductPort extends Point {
   product_type: ProductType;
   /** Pipe parts: ends sharing a lane share its contents and its flow limit. */
   lane?: string;
+  /** From the label in game: what the end holds, and so how much it can pass in a second. */
+  capacityL?: number;
   /** Another port that is the same input in a different pipe size. */
   alternativeTo?: string;
 }

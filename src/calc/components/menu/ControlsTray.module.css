@@ -51,7 +51,7 @@
 .controls-tray-grid {
   display: grid;
   grid-template-rows: repeat(2, 48px);
-  grid-template-columns: repeat(6, 72px);
+  grid-template-columns: repeat(8, 72px);
   gap: 0;
   padding: 4px;
   background: var(--theme-color-bg-secondary);

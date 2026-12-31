@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.5 (31 December 2026, 11:51 AM PST)
+
+### Added
+
+- **Copy, cut and paste in the calculator**, with buttons or Ctrl+C, Ctrl+X and Ctrl+V, also from one design to another. A pasted
+  power plant is separate: the planner never joins its water loops to those of the original.
+- **Paste linked** (Ctrl+Shift+V) also connects the copy to the machines that supply the original, without joining the loops.
+- **Gas turbines are placed** by Generate, built from their parts in the right order, with pipes for fuel, oil and water.
+- **HV Poles may hang over the map edge** too, with Past the map edge in Optimize. Up to 4 of their 10 tiles stick out, which is assumed.
+- Outputs that give up to 240/s, such as the methane of the Gas Cryogenic Plant, start two pipes. This needs Quantum Piping.
+
+### Changed
+
+- No more note about the power of Large Fluid Pipe Conversions. It is still not counted.
+- A machine that feeds itself, such as a Vertical Heat Exchanger, is connected directly with Quantum Piping off too. Optimize
+  takes out pipes that only lead around such a machine, and can place these machines closer together.
+- Large pipes with a passthrough look like in the game: one large pipe with two dark bars across it.
+- HV Transformers that turn MV into HV stand near the generators that feed them.
+
+### Fixed
+
+- A single HV Transformer could end up without room for its HV Battery MK2.
+- Both item inputs of the Coal Power Plant were one tile off. Older designs are corrected when they open.
+- An HV Transformer that makes HV is no longer fed with HV by another one.
+
 ## 0.4.1 (29 December 2026, 11:23 PM PST)
 
 ### Fixed

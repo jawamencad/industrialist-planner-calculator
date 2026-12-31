@@ -186,7 +186,7 @@ function Problems() {
         <div className="row"><button onClick={() => { const ids = half.map((h) => h.valve.id); select(ids); zoomTo(ids); }}>Show</button><button onClick={() => usePlanner.getState().change((l) => swapHalves(l, catalog, newId).layout)}>Use junctions</button></div>
       </div>}
       {loops.length > 0 && <div className="loops">
-        <p>{loops.length === 1 ? 'A pipe leads' : `${loops.length} pipes lead`} from a machine back to itself. With quantum piping you can connect the two ends directly.</p>
+        <p>{loops.length === 1 ? 'A pipe leads' : `${loops.length} pipes lead`} from a machine back to itself. You can connect the two ends directly instead.</p>
         <div className="row"><button onClick={() => { const ids = loops.map((c) => c.from.part); select(ids); zoomTo(ids); }}>Show</button><button onClick={() => usePlanner.getState().change((l) => connectSelf(l, catalog, newId).layout)}>Connect directly</button></div>
       </div>}
     </div></Panel>

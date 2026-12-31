@@ -175,9 +175,11 @@ export function powerUp(demands: Demand[], taken: Taken, size: { width: number; 
   nodes.forEach((n, i) => { const r = root(i), h = heads.get(r); if (h === undefined || n.centre.x < nodes[h]!.centre.x) heads.set(r, i); });
   const typeOf = (n: Node) => (findPort(catalog.get(n.pole.partId)!, n.port) as { power_type: 'MV' | 'HV' }).power_type;
   // Transformers turn the HV that is made here into the MV that machines need.
-  const trees = new Map<number, number[]>();
-  nodes.forEach((n, i) => { if (n.way === 'in' && typeOf(n) === 'MV') { const r = root(i), l = trees.get(r); if (l) l.push(i); else trees.set(r, [i]); } });
-  const change = catalog.get(TRANSFORMER), left = new Map([...trees].map(([r, l]) => [r, { l, amount: l.reduce((s, i) => s + nodes[i]!.load - nodes[i]!.own, 0) }])), fed = new Map<number, PortRef>();
+  const trees = new Map<number, number[]>(), change = catalog.get(TRANSFORMER);
+  // One that a transformer makes HV from is not fed with HV again.
+  const turns = (d: Demand) => d.name === change?.name;
+  nodes.forEach((n, i) => { if (n.way === 'in' && typeOf(n) === 'MV' && !n.users.some(turns)) { const r = root(i), l = trees.get(r); if (l) l.push(i); else trees.set(r, [i]); } });
+  const left = new Map([...trees].map(([r, l]) => [r, { l, amount: l.reduce((s, i) => s + nodes[i]!.load - nodes[i]!.own, 0) }])), fed = new Map<number, PortRef>();
   const spare = () => nodes.filter((n) => n.way === 'out' && typeOf(n) === 'HV' && n.load - n.own > 1);
   const mvNode = change?.ports.find((p) => p.type === 'power' && p.power_type === 'MV'), hvNode = change?.ports.find((p) => p.type === 'power' && p.power_type === 'HV');
   if (change && mvNode && hvNode && left.size && spare().length) {

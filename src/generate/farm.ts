@@ -1,11 +1,11 @@
 import { distance, middleOf, partShape, rotatedSize } from '../engine/geometry';
-import type { PartDef, PlacedPart, ProductPort, Rotation } from '../engine/types';
+import type { PartDef, PlacedPart, ProductPort, Rotation, PortRef } from '../engine/types';
 
 type Catalog = ReadonlyMap<string, PartDef>;
 /** The settings of the calculator's Tree Farm. */
 export interface FarmSpec { controller: string; tree: string; trees: number; harvesters: number; sprinklers: number; outputs: number }
 /** Several parts that are laid out as if they were one machine. `ends` says which part has each end. */
-export interface Assembled { def: PartDef; parts: PlacedPart[]; ends: Map<string, { part: string; port: string }> }
+export interface Assembled { def: PartDef; parts: PlacedPart[]; ends: Map<string, { part: string; port: string }>; /** Connections between its own parts. Those for the same end of the machine share its flow. */ joints?: { port: string; from: PortRef; to: PortRef }[] }
 /** A farm as if it were one machine. `parts` are its real parts, and `ends` says which part has each end. */
 export interface Farm extends Assembled { water: string; logs: { port: string; share: number }[] }
 

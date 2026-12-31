@@ -191,9 +191,10 @@ class Checker {
     }
     const kind = this.kind(a, from, b, to);
     const { quantum } = this.layout.settings;
-    if (kind !== 'normal' && quantum === 'off') {
+    // Ends of one machine always connect, so that is not switched off with quantum piping.
+    if (kind !== 'normal' && a !== b && quantum === 'off') {
       this.add('quantum-off', `${a.def.name} to ${b.def.name} needs quantum piping, which is switched off.`, ids, where);
-    } else if (kind === 'extreme' && quantum === 'simple') {
+    } else if (kind === 'extreme' && quantum !== 'extreme') {
       this.add('extreme-quantum-off', `${a.def.name} to ${b.def.name} is a long or hidden connection, which needs Extreme quantum piping.`, ids, where);
     }
     return this.problems.length === before;

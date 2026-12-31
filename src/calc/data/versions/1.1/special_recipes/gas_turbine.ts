@@ -221,6 +221,14 @@ const r_gas_turbine_01: SpecialRecipe = {
     );
 
     return {
+      // The planner reads which parts it is built from.
+      parts: {
+        blades: parts.blades,
+        chambers: parts.chambers,
+        medium_compressors: parts.mediumCompressors,
+        air_intakes: parts.airIntakes,
+        heat_exchangers: getAmount(settings, 'heat_exchangers'),
+      },
       name: `Gas Turbine ${ratio.join(':')}${oiled ? ' + Machine Oil' : ''}`,
       power_use: power === 0 ? 0 : -power,
       power_type: 'HV',

@@ -127,8 +127,10 @@ export const PIPE_COLORS = { red: 0xf01c1c, blue: 0x2233f5, arrow: 0xffffff };
 const METAL = { Item: 0xc79a5b, Fluid: 0x7db4c4 }, RUST = { Item: 0x96643a, Fluid: 0x55808a }, BLOCK = 0x9a9a9a;
 
 const lanesOf = (def: PartDef): (string | null)[] => (def.joinedLanes ? [null] : [...new Set(def.ports.flatMap((p) => (p.type === 'product' ? [p.lane ?? ''] : [])))]);
+/** A large pipe with small ones running through it. */
+const isPass = (def: PartDef) => /_passthrough$/.test(def.id);
 /** Half the width of the nodes of a pipe, in tiles. */
-export const nodeSize = (def: PartDef) => (def.ports.some((p) => p.type === 'product' && p.width >= 2) ? 0.36 : lanesOf(def).length > 1 ? 0.16 : 0.2);
+export const nodeSize = (def: PartDef, lane?: string | null) => (isPass(def) ? (lane === 'main' ? 0.3 : 0.18) : def.ports.some((p) => p.type === 'product' && p.width >= 2) ? 0.36 : lanesOf(def).length > 1 ? 0.16 : 0.2);
 export const isValve = (def: PartDef) => /_valve_control$/.test(def.id);
 /** The node of one lane of a pipe piece. An intersection has a red and a blue one, side by side. */
 export function pipeNode(def: PartDef, rotation: Rotation, lane: string | null, port?: string): { at: Point; color: 'red' | 'blue' } {
@@ -140,6 +142,8 @@ export function pipeNode(def: PartDef, rotation: Rotation, lane: string | null, 
   }
   if (def.joinedLanes) return { at: { x: size.x / 2, y: size.y / 2 }, color };
   const { middle } = laneLines(def, rotation, lane);
+  // In a passthrough, the small pipes have theirs where they go into the large one.
+  if (isPass(def)) return { at: lane === 'main' ? middle : passEnds(def, rotation, lane)[0]!, color };
   // Pipes that run through different places need no room for each other.
   const near = lanes.some((l) => { if (l === lane) return false; const o = laneLines(def, rotation, l).middle; return Math.max(Math.abs(o.x - middle.x), Math.abs(o.y - middle.y)) < 2 * nodeSize(def); });
   if (!near) return { at: middle, color };
@@ -147,11 +151,15 @@ export function pipeNode(def: PartDef, rotation: Rotation, lane: string | null, 
   return { at: { x: middle.x + off, y: middle.y + off }, color };
 }
 
+/** Where a small pipe goes into and out of the large one of a passthrough. */
+const passEnds = (def: PartDef, rotation: Rotation, lane: string | null) => partShape(def, rotation).ends.filter((e) => e.port.lane === lane).map((e) => endPoint(e, 0.4));
+
 /** The nodes of one lane of a pipe piece, whose corner lies at `by`. */
 export function drawNodes(g: GraphicsContext | Graphics, def: PartDef, rotation: Rotation, lane: string | null, by: Point = { x: 0, y: 0 }) {
-  const half = nodeSize(def), node = (port?: string) => { const { at, color } = pipeNode(def, rotation, lane, port); return { at: { x: at.x + by.x, y: at.y + by.y }, color }; };
+  const half = nodeSize(def, lane), node = (port?: string) => { const { at, color } = pipeNode(def, rotation, lane, port); return { at: { x: at.x + by.x, y: at.y + by.y }, color }; };
   const square = ({ at, color }: ReturnType<typeof node>) => g.rect((at.x - half) * U, (at.y - half) * U, 2 * half * U, 2 * half * U).fill(PIPE_COLORS[color]);
   square(node());
+  if (isPass(def) && lane !== 'main') { const at = passEnds(def, rotation, lane)[1]!; square({ at: { x: at.x + by.x, y: at.y + by.y }, color: node().color }); }
   if (!isValve(def)) return;
   for (const port of ['in', 'out']) square(node(port));
   // Which way the input leads on, and the two sides of the bypass, as the game shows them.
@@ -183,12 +191,25 @@ function drawPipe(def: PartDef, rotation: Rotation, paint?: Readonly<Record<stri
       if (!turns) { /* A straight piece has no corner. */ } else if (type === 'Fluid') g.circle(x, y, w / 2); else g.rect(x - w / 2, y - w / 2, w, w);
       g.fill(color);
     };
+    if (isPass(def) && lane !== 'main') {
+      // As in the game: a dark bar across the large pipe, with the small pipe showing on both sides of it.
+      line(width, mix(metal, 0x000000, 0.5));
+      line(width - 5, metal);
+      const [a, b] = ends.map((e) => endPoint(e, 0.6)) as [Point, Point], w = 14, flat = a.y === b.y, x = Math.min(a.x, b.x) * U, y = Math.min(a.y, b.y) * U;
+      // The large pipe covers it in between.
+      const main = paint?.[laneKey('main')], cover = main ? parseInt(main.slice(1), 16) : METAL.Fluid, o = { x: points.reduce((n, p) => n + p.x, 0) / 2 * U, y: points.reduce((n, p) => n + p.y, 0) / 2 * U }, band = (long: number, wide: number, c: number) => g.rect(o.x - (flat ? long : wide) / 2, o.y - (flat ? wide : long) / 2, flat ? long : wide, flat ? wide : long).fill(c);
+      band(50, 26, mix(cover, 0x000000, 0.5));
+      band(45, 26, cover);
+      band(15, 26, mix(cover, 0xffffff, 0.3));
+      g.rect(x - (flat ? 0 : w / 2), y - (flat ? w / 2 : 0), flat ? Math.abs(a.x - b.x) * U : w, flat ? w : Math.abs(a.y - b.y) * U).fill(mix(metal, 0x000000, 0.65));
+      continue;
+    }
     line(width, mix(metal, 0x000000, 0.5));
     line(width - 5, metal);
     if (type === 'Fluid') line(width * 0.3, mix(metal, 0xffffff, 0.3));
   }
   const half = nodeSize(def);
-  if (lanes.length > 1) {
+  if (lanes.length > 1 && !isPass(def)) {
     // The block in the middle of an intersection.
     const all = lanes.map((l) => laneLines(def, rotation, l).middle), x = all.reduce((n, a) => n + a.x, 0) / all.length, y = all.reduce((n, a) => n + a.y, 0) / all.length, b = half * 2.5;
     g.rect((x - b) * U, (y - b) * U, 2 * b * U, 2 * b * U).fill(BLOCK).stroke({ width: 2, color: mix(BLOCK, 0x000000, 0.5) });
